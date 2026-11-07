@@ -79,3 +79,39 @@ class AssessmentSecurityTests(TestCase):
             prod_storage = get_audio_storage()
             from cloudinary_storage.storage import VideoMediaCloudinaryStorage
             self.assertIsInstance(prod_storage, VideoMediaCloudinaryStorage)
+
+    def test_scoring_deterministic_correctness_and_schema_validation(self):
+        from assessments.scoring import score_coding_test, score_communication_test, CommunicationScoreSchema, CodingScoreSchema
+
+        # 1. Correctness in coding score comes ONLY from test_pass_rate
+        keystroke_log = {"events": ["a", "b", "c"], "paste_count": 0, "tab_switches": 0}
+        res_zero = score_coding_test("def solution(): return True", test_pass_rate=0.0, pylint_score=8.5, keystroke_log=keystroke_log)
+        self.assertEqual(res_zero["correctness"], 0)
+
+        res_half = score_coding_test("def solution(): return True", test_pass_rate=0.5, pylint_score=8.5, keystroke_log=keystroke_log)
+        self.assertEqual(res_half["correctness"], 50)
+
+        # 2. No fake gaze detection text in feedback
+        res_comm = score_communication_test(
+            transcript="I am presenting my solution clearly to the engineering team.",
+            filler_count=0,
+            wpm=130,
+            avg_sentence_length=12,
+            keystroke_log={"tab_switches": 0}
+        )
+        self.assertNotIn("Off-Center Gaze", res_comm["feedback"])
+        self.assertNotIn("AI Proctor Flag", res_comm["feedback"])
+
+        # 3. Schema clamps out-of-range numbers
+        comm_schema = CommunicationScoreSchema.model_validate({
+            "clarity": 150,
+            "confidence": -20,
+            "structure": "80",
+            "overall_score": 999,
+            "ai_suspicion_level": "INVALID_LEVEL"
+        })
+        self.assertEqual(comm_schema.clarity, 100)
+        self.assertEqual(comm_schema.confidence, 0)
+        self.assertEqual(comm_schema.structure, 80)
+        self.assertEqual(comm_schema.overall_score, 100)
+        self.assertEqual(comm_schema.ai_suspicion_level, "none")

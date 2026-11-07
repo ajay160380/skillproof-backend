@@ -55,7 +55,7 @@ Recent Test Feedback:
 
 Rules:
 1. Be concise, professional, and encouraging.
-2. If the user asks about scoring, explain that it uses a cryptographically verified AI proctoring system.
+2. If the user asks about scoring, explain that scoring is evaluated through deterministic automated test execution and objective code quality metrics.
 3. If they ask what to do next and have 0 tests, suggest they upload a resume or take a Core Skills test.
 """
 
