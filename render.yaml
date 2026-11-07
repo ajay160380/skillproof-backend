@@ -1,0 +1,50 @@
+services:
+  # Primary Django DRF Web Application
+  - type: web
+    name: skillproof-api
+    runtime: python
+    buildCommand: "./build.sh"
+    startCommand: "./render-start.sh"
+    plan: starter
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: BADGE_SIGNING_KEY
+        generateValue: true
+      - key: CELERY_TASK_ALWAYS_EAGER
+        value: "True" # Set to False when deploying dedicated worker service
+      - key: SECURE_SSL_REDIRECT
+        value: "True"
+
+  # Background Celery Worker Service (Optional Dedicated Worker)
+  - type: worker
+    name: skillproof-celery-worker
+    runtime: python
+    buildCommand: "./build.sh"
+    startCommand: "celery -A config worker --loglevel=info --concurrency=2"
+    plan: starter
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: DEBUG
+        value: "False"
+      - key: CELERY_TASK_ALWAYS_EAGER
+        value: "False"
+
+  # Periodic Cron Job: Stuck Attempts Cleanup (Every 10 minutes)
+  - type: cron
+    name: skillproof-cleanup-stuck-attempts
+    runtime: python
+    schedule: "*/10 * * * *"
+    buildCommand: "./build.sh"
+    startCommand: "python manage.py cleanup_stuck_attempts"
+    plan: starter
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: DEBUG
+        value: "False"

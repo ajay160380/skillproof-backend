@@ -12,3 +12,4 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"✓ Successfully marked {cleaned} stuck attempt(s) as failed (timeout)."))
         else:
             self.stdout.write(self.style.SUCCESS("✓ No stuck attempts found. All attempts are healthy."))
+

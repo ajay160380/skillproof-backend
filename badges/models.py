@@ -1,11 +1,34 @@
 import uuid
 import hmac
 import hashlib
+from datetime import timezone as dt_tz
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
 from skills.models import SkillCategory
 from assessments.models import SkillScore
+
+
+def compute_canonical_signature(verification_id, user_id, skill_id, badge_level, score_val, issued_at, key=None) -> str:
+    """
+    Computes an HMAC-SHA256 signature over a canonicalized credential payload.
+    Timestamp is strictly formatted in UTC as %Y-%m-%dT%H:%M:%SZ.
+    Uses dedicated BADGE_SIGNING_KEY (or fallback in DEBUG).
+    """
+    if key is None:
+        key = getattr(settings, 'BADGE_SIGNING_KEY', None) or settings.SECRET_KEY
+    secret = str(key).encode('utf-8')
+
+    if hasattr(issued_at, 'astimezone'):
+        utc_dt = issued_at.astimezone(dt_tz.utc)
+        issued_str = utc_dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+    elif hasattr(issued_at, 'isoformat'):
+        issued_str = issued_at.isoformat()
+    else:
+        issued_str = str(issued_at)
+
+    msg = f"{verification_id}|{user_id}|{skill_id}|{badge_level}|{score_val}|{issued_str}".encode('utf-8')
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
 class Badge(models.Model):
@@ -33,11 +56,15 @@ class Badge(models.Model):
         ]
 
     def compute_signature(self) -> str:
-        secret = settings.SECRET_KEY.encode('utf-8')
         score_val = self.score.overall_score if self.score else 0
-        issued_str = self.issued_at.isoformat() if self.issued_at else ""
-        msg = f"{self.verification_id}|{self.user_id}|{self.skill_category_id}|{self.badge_level}|{score_val}|{issued_str}".encode('utf-8')
-        return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+        return compute_canonical_signature(
+            verification_id=self.verification_id,
+            user_id=self.user_id,
+            skill_id=self.skill_category_id,
+            badge_level=self.badge_level,
+            score_val=score_val,
+            issued_at=self.issued_at
+        )
 
     def is_signature_valid(self) -> bool:
         if not self.signature:

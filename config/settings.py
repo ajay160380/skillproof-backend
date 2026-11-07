@@ -18,6 +18,15 @@ DEBUG = env('DEBUG')
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver', '.onrender.com']
 GROQ_API_KEY = env('GROQ_API_KEY', default='')
 
+# Dedicated cryptographic badge signing key
+BADGE_SIGNING_KEY = env('BADGE_SIGNING_KEY', default='')
+if not BADGE_SIGNING_KEY:
+    if DEBUG:
+        BADGE_SIGNING_KEY = SECRET_KEY
+    else:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured("BADGE_SIGNING_KEY must be set in production (never use SECRET_KEY).")
+
 # Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -216,7 +225,7 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 
-# Run Celery tasks synchronously (in-process) in local dev so NO Redis is needed!
-# In production (DEBUG=False), default to False so tasks are dispatched to Celery workers.
-CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=DEBUG)
+# Run Celery tasks synchronously (in-process) so NO Redis is needed by default.
+# Only when a dedicated worker service is deployed, set CELERY_TASK_ALWAYS_EAGER=False in environment.
+CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=True)
 CELERY_TASK_EAGER_PROPAGATES = True

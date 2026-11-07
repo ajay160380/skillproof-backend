@@ -66,12 +66,22 @@ class StartAttemptView(APIView):
         cooldown_days = getattr(test, 'cooldown_days', 30)
         cooldown_cutoff = timezone.now() - timedelta(days=cooldown_days)
 
+        SYSTEM_FAILURE_REASONS = [
+            'runner_unavailable',
+            'timeout',
+            'processing_error',
+            'audio_missing',
+            'recording_not_found',
+        ]
+
         recent_attempts_count = TestAttempt.objects.filter(
             Q(started_at__gte=cooldown_cutoff) | Q(completed_at__gte=cooldown_cutoff) | Q(started_at__isnull=True),
             user=request.user,
             test=test,
-            status__in=['completed', 'failed', 'processing']
-        ).count()
+        ).filter(
+            Q(score__isnull=False) |
+            (Q(status='failed') & ~Q(failure_reason__in=SYSTEM_FAILURE_REASONS))
+        ).distinct().count()
 
         if recent_attempts_count >= max_attempts:
             return Response({

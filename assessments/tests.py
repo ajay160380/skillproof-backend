@@ -1,10 +1,10 @@
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from rest_framework import status
 from django.core.files.uploadedfile import SimpleUploadedFile
 from skills.models import SkillCategory, SkillTest
-from assessments.models import TestAttempt
+from assessments.models import TestAttempt, SkillScore
 
 User = get_user_model()
 
@@ -205,22 +205,24 @@ class AssessmentSecurityTests(TestCase):
         self.assertTrue(res.data.get("resumed"))
         self.assertEqual(res.data.get("attempt_id"), self.attempt.id)
 
-        # Mark attempt completed
+        # Mark attempt completed with a score
         self.attempt.status = "completed"
         self.attempt.save()
+        SkillScore.objects.create(attempt=self.attempt, overall_score=80, sub_scores={})
 
         # 2. Complete up to max_attempts (test has default max_attempts=3)
         self.test.max_attempts = 2
         self.test.cooldown_days = 30
         self.test.save()
 
-        # Second attempt
+        # Second scored attempt
         att2 = TestAttempt.objects.create(
             user=self.user,
             test=self.test,
             status="completed",
             started_at=timezone.now()
         )
+        SkillScore.objects.create(attempt=att2, overall_score=85, sub_scores={})
 
         # Third attempt should be blocked by cooldown
         res_blocked = self.client.post("/api/assessments/start/", {"test_id": self.test.id})
@@ -278,3 +280,159 @@ class AssessmentSecurityTests(TestCase):
         # Calling task again should do nothing (idempotent)
         process_test_attempt(self.attempt.id)
         self.assertEqual(SkillScore.objects.filter(attempt=self.attempt).count(), 1)
+
+    def test_badge_signature_tampering_and_upgrade(self):
+        from assessments.models import SkillScore
+        from badges.models import Badge
+
+        score1 = SkillScore.objects.create(
+            attempt=self.attempt,
+            overall_score=75,
+            sub_scores={"clarity": 75},
+            ai_feedback_text="Good"
+        )
+        badge = Badge.objects.create(
+            user=self.user,
+            skill_category=self.category,
+            score=score1,
+            badge_level="silver"
+        )
+        badge.refresh_from_db()
+        self.assertTrue(badge.is_signature_valid())
+
+        # 1. Tampering with score invalidates signature
+        att2 = TestAttempt.objects.create(user=self.user, test=self.test, status="completed")
+        score2 = SkillScore.objects.create(
+            attempt=att2,
+            overall_score=99,
+            sub_scores={"clarity": 99},
+            ai_feedback_text="Hacked"
+        )
+        Badge.objects.filter(id=badge.id).update(score=score2)
+        badge.refresh_from_db()
+        self.assertFalse(badge.is_signature_valid())
+
+        # 2. Tampering with badge_level invalidates signature
+        Badge.objects.filter(id=badge.id).update(score=score1, badge_level="platinum")
+        badge.refresh_from_db()
+        self.assertFalse(badge.is_signature_valid())
+
+        # 3. Retake upgrade re-signs cleanly
+        badge.score = score2
+        badge.badge_level = "platinum"
+        badge.signature = None
+        badge.save()
+        badge.refresh_from_db()
+        self.assertTrue(badge.is_signature_valid())
+
+    def test_cooldown_excludes_system_failures(self):
+        from django.utils import timezone
+
+        self.test.max_attempts = 2
+        self.test.cooldown_days = 30
+        self.test.save()
+
+        # Mark initial attempt as failed due to system runner_unavailable
+        self.attempt.status = "failed"
+        self.attempt.failure_reason = "runner_unavailable"
+        self.attempt.save()
+
+        # Another attempt failed due to timeout
+        TestAttempt.objects.create(
+            user=self.user,
+            test=self.test,
+            status="failed",
+            failure_reason="timeout",
+            started_at=timezone.now()
+        )
+
+        # Neither runner_unavailable nor timeout should consume user's quota
+        res = self.client.post("/api/assessments/start/", {"test_id": self.test.id})
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+    def test_status_check_returns_failure_reason_and_message(self):
+        self.attempt.status = "failed"
+        self.attempt.failure_reason = "runner_unavailable"
+        self.attempt.save()
+
+        res = self.client.get(f"/api/assessments/{self.attempt.id}/status/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data.get("status"), "failed")
+        self.assertEqual(res.data.get("failure_reason"), "runner_unavailable")
+        self.assertEqual(res.data.get("message"), "Automated code evaluation is temporarily unavailable.")
+
+    def test_integrity_penalty_capped_at_30_points(self):
+        from assessments.scoring import _fallback_coding_score
+
+        # Severe telemetry: 10 tab switches + 10 code pastes (uncapped raw penalty would be 10*10 + 10*15 = 250)
+        res = _fallback_coding_score(
+            test_pass_rate=1.0,
+            pylint_score=10.0,
+            run_attempts=5,
+            paste_count=10,
+            tab_switches=10,
+            devtools_detected=True
+        )
+
+        # Correctness: 100, Code Quality: 100, Debugging: 90
+        # raw_score = 100*0.70 + 100*0.20 + 90*0.10 = 70 + 20 + 9 = 99
+        # Penalty is capped at 30, so overall_score is 99 - 30 = 69, NOT 0!
+        self.assertEqual(res["overall_score"], 69)
+
+
+class BadgeMigrationTests(TransactionTestCase):
+    def test_migration_deduplication_and_backfill_logic(self):
+        import uuid
+        from django.db import connection
+        from django.core.management import call_command
+        from badges.models import Badge
+
+        uid = uuid.uuid4().hex[:6]
+        user = User.objects.create_user(
+            username=f"mig_{uid}",
+            email=f"mig_{uid}@example.com",
+            password="Password123!"
+        )
+        category = SkillCategory.objects.create(name=f"Mig Category {uid}", description="desc", icon="Code")
+        test = SkillTest.objects.create(
+            category=category,
+            title="Mig Assessment",
+            difficulty="medium",
+            duration_minutes=30,
+            test_type="communication"
+        )
+
+        att_low = TestAttempt.objects.create(user=user, test=test, status="completed")
+        score_low = SkillScore.objects.create(attempt=att_low, overall_score=65, sub_scores={})
+
+        att_high = TestAttempt.objects.create(user=user, test=test, status="completed")
+        score_high = SkillScore.objects.create(attempt=att_high, overall_score=95, sub_scores={})
+
+        # Roll back to 0002 (before unique constraint and new fields)
+        call_command('migrate', 'badges', '0002', verbosity=0)
+
+        # In 0002 schema, insert duplicate badges under different scores
+        cursor = connection.cursor()
+        cursor.execute('''
+            INSERT INTO badges_badge (verification_id, badge_level, issued_at, user_id, skill_category_id, score_id)
+            VALUES (%s, %s, datetime('now'), %s, %s, %s)
+        ''', [str(uuid.uuid4()), 'bronze', user.id, category.id, score_low.id])
+
+        cursor.execute('''
+            INSERT INTO badges_badge (verification_id, badge_level, issued_at, user_id, skill_category_id, score_id)
+            VALUES (%s, %s, datetime('now'), %s, %s, %s)
+        ''', [str(uuid.uuid4()), 'platinum', user.id, category.id, score_high.id])
+
+        cursor.execute('SELECT COUNT(*) FROM badges_badge WHERE user_id = %s AND skill_category_id = %s', [user.id, category.id])
+        self.assertEqual(cursor.fetchone()[0], 2)
+
+        # Apply migration 0003: runs deduplication, adds unique constraint, backfills signatures
+        call_command('migrate', 'badges', '0003', verbosity=0)
+
+        remaining = Badge.objects.filter(user=user, skill_category=category)
+        self.assertEqual(remaining.count(), 1)
+        best = remaining.first()
+        self.assertEqual(best.score.overall_score, 95)
+        self.assertEqual(best.badge_level, "platinum")
+        self.assertIsNotNone(best.signature)
+        self.assertTrue(best.is_signature_valid())

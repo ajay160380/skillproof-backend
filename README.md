@@ -136,6 +136,16 @@ sequenceDiagram
 
 ---
 
+## ⚙️ Background Processing & Worker Deployment (Render)
+
+SkillProof supports two execution modes for background processing:
+1. **Eager Mode (`CELERY_TASK_ALWAYS_EAGER=True`, Default):** Tasks execute synchronously within the web request process. Ideal for development and single-instance deployments without requiring a separate Redis or Celery instance.
+2. **Asynchronous Worker Mode (`CELERY_TASK_ALWAYS_EAGER=False`):** When scaled to production with a Redis instance, deploy a dedicated Celery worker and recurring cron job defined in `render.yaml`:
+   - **Worker Service:** `celery -A config worker --loglevel=info --concurrency=2`
+   - **Recurring Maintenance Cron (`*/10 * * * *`):** `python manage.py cleanup_stuck_attempts` (automatically detects and fails timed-out assessment sessions past duration + 15 min grace).
+
+---
+
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).

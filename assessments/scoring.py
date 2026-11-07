@@ -106,9 +106,11 @@ def _fallback_communication_score(filler_count: int, wpm: int, avg_sentence_leng
     tab_switches = keystroke_log.get("tab_switches", 0) if keystroke_log else 0
     devtools_detected = keystroke_log.get("devtools_detected", False) if keystroke_log else False
 
-    # Server-computed overall score: equal weighting minus deterministic penalty
+    # Server-computed overall score: equal weighting minus deterministic penalty (capped at 30 pts)
+    MAX_INTEGRITY_PENALTY = 30
     raw_score = int(round((confidence + clarity + structure) / 3))
-    penalty = (tab_switches * 10) + (15 if devtools_detected else 0)
+    raw_penalty = (tab_switches * 10) + (15 if devtools_detected else 0)
+    penalty = min(MAX_INTEGRITY_PENALTY, raw_penalty)
     overall_score = max(0, min(100, raw_score - penalty))
 
     feedback = "Communication evaluation completed. "
@@ -222,9 +224,11 @@ Return ONLY a JSON object in this exact schema (no overall_score, it is computed
     structure = validated_data.structure
     ai_suspicion = validated_data.ai_suspicion_level
 
-    # Server-computed overall score: equal 1/3 weights minus deterministic penalties
+    # Server-computed overall score: equal 1/3 weights minus deterministic penalties (capped at 30 pts)
+    MAX_INTEGRITY_PENALTY = 30
     raw_score = int(round((clarity + confidence + structure) / 3))
-    penalty = (tab_switches * 10) + (15 if devtools_detected else 0)
+    raw_penalty = (tab_switches * 10) + (15 if devtools_detected else 0)
+    penalty = min(MAX_INTEGRITY_PENALTY, raw_penalty)
     overall_score = max(0, min(100, raw_score - penalty))
 
     feedback = validated_data.feedback
@@ -286,8 +290,10 @@ def _fallback_coding_score(test_pass_rate: float, pylint_score: float, run_attem
     # Formula: 70% correctness, 20% code_quality, 10% debugging_approach
     raw_score = int(round((correctness * 0.70) + (code_quality * 0.20) + (debugging_approach * 0.10)))
 
-    # Anti-cheating penalty calculation from client-reported telemetry
-    penalty = (tab_switches * 10) + (paste_count * 15) + (15 if devtools_detected else 0)
+    # Anti-cheating penalty calculation from client-reported telemetry (capped at 30 pts)
+    MAX_INTEGRITY_PENALTY = 30
+    raw_penalty = (tab_switches * 10) + (paste_count * 15) + (15 if devtools_detected else 0)
+    penalty = min(MAX_INTEGRITY_PENALTY, raw_penalty)
     overall_score = max(0, min(100, raw_score - penalty))
 
     feedback = "Coding evaluation completed. "
@@ -403,8 +409,10 @@ Return ONLY a JSON object in this exact schema (no overall_score, it is computed
     ai_suspicion = validated_data.ai_suspicion_level
 
     # Fixed server-side formula: Correctness (70%), Code Quality (20%), Debugging (10%)
+    MAX_INTEGRITY_PENALTY = 30
     raw_score = int(round((correctness * 0.70) + (code_quality * 0.20) + (debugging_approach * 0.10)))
-    penalty = (tab_switches * 10) + (paste_count * 15) + (15 if devtools_detected else 0)
+    raw_penalty = (tab_switches * 10) + (paste_count * 15) + (15 if devtools_detected else 0)
+    penalty = min(MAX_INTEGRITY_PENALTY, raw_penalty)
     overall_score = max(0, min(100, raw_score - penalty))
 
     feedback = validated_data.feedback
