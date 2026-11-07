@@ -216,7 +216,7 @@ CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TIMEZONE = TIME_ZONE
 
-# Run Celery tasks synchronously (in-process) on free tiers so NO Redis is needed!
-# This prevents exhausting Redis command quotas.
-CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=True)
+# Run Celery tasks synchronously (in-process) in local dev so NO Redis is needed!
+# In production (DEBUG=False), default to False so tasks are dispatched to Celery workers.
+CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=DEBUG)
 CELERY_TASK_EAGER_PROPAGATES = True

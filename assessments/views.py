@@ -1,7 +1,8 @@
 import json
 import logging
+from datetime import timedelta
 from django.utils import timezone
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncMonth
 from django.core.cache import cache
 from rest_framework import generics, status
@@ -41,18 +42,50 @@ class StartAttemptView(APIView):
 
     def post(self, request):
         serializer = StartAttemptSerializer(data=request.data)
-        if serializer.is_valid():
-            test_id = serializer.validated_data['test_id']
-            test = get_object_or_404(SkillTest, id=test_id, is_active=True)
-            
-            attempt = TestAttempt.objects.create(
-                user=request.user,
-                test=test,
-                status='in_progress',
-                started_at=timezone.now()
-            )
-            return Response({'attempt_id': attempt.id}, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        test_id = serializer.validated_data['test_id']
+        test = get_object_or_404(SkillTest, id=test_id, is_active=True)
+        
+        # 1. Resume existing in-progress attempt if one exists
+        existing_in_progress = TestAttempt.objects.filter(
+            user=request.user,
+            test=test,
+            status='in_progress'
+        ).first()
+        if existing_in_progress:
+            return Response({
+                'attempt_id': existing_in_progress.id,
+                'resumed': True,
+                'message': 'Resumed existing in-progress assessment attempt.'
+            }, status=status.HTTP_200_OK)
+
+        # 2. Enforce cooldown and max attempts
+        max_attempts = getattr(test, 'max_attempts', 3)
+        cooldown_days = getattr(test, 'cooldown_days', 30)
+        cooldown_cutoff = timezone.now() - timedelta(days=cooldown_days)
+
+        recent_attempts_count = TestAttempt.objects.filter(
+            Q(started_at__gte=cooldown_cutoff) | Q(completed_at__gte=cooldown_cutoff) | Q(started_at__isnull=True),
+            user=request.user,
+            test=test,
+            status__in=['completed', 'failed', 'processing']
+        ).count()
+
+        if recent_attempts_count >= max_attempts:
+            return Response({
+                'error': f'Maximum allowed attempts ({max_attempts}) reached for this assessment. You may retake it after the {cooldown_days}-day cooldown period.'
+            }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # 3. Create fresh attempt
+        attempt = TestAttempt.objects.create(
+            user=request.user,
+            test=test,
+            status='in_progress',
+            started_at=timezone.now()
+        )
+        return Response({'attempt_id': attempt.id, 'resumed': False}, status=status.HTTP_201_CREATED)
 
 class SubmitAttemptView(APIView):
     permission_classes = [IsAuthenticated]
@@ -139,7 +172,14 @@ class StatusCheckView(APIView):
     
     def get(self, request, pk):
         attempt = get_object_or_404(TestAttempt, pk=pk, user=request.user)
-        return Response({'status': attempt.status})
+        message = ""
+        if attempt.status == 'failed' and attempt.failure_reason == 'runner_unavailable':
+            message = "Automated code evaluation is temporarily unavailable."
+        return Response({
+            'status': attempt.status,
+            'failure_reason': attempt.failure_reason,
+            'message': message
+        })
 
 class AnalyticsView(APIView):
     permission_classes = [IsAuthenticated]

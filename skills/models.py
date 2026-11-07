@@ -48,6 +48,8 @@ class SkillTest(models.Model):
     test_cases = models.JSONField(blank=True, null=True)
     interview_questions = models.JSONField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
+    max_attempts = models.IntegerField(default=3, help_text="Maximum allowed attempts in the cooldown window")
+    cooldown_days = models.IntegerField(default=30, help_text="Cooldown window in days for retaking the test")
 
     def __str__(self):
         return f"{self.title} ({self.category.name})"

@@ -38,10 +38,38 @@ class PublicUserBadgesListView(generics.ListAPIView):
         user_id = self.kwargs['user_id']
         return Badge.objects.filter(user_id=user_id).order_by('-issued_at')
 
-class VerifyBadgeView(generics.RetrieveAPIView):
-    serializer_class = PublicBadgeSerializer
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
+class VerifyBadgeView(APIView):
     permission_classes = [AllowAny]
-    lookup_field = 'verification_id'
     
-    def get_queryset(self):
-        return Badge.objects.all()
+    def get(self, request, verification_id):
+        badge = get_object_or_404(
+            Badge.objects.select_related('skill_category', 'score'),
+            verification_id=verification_id
+        )
+        is_signature_valid = badge.is_signature_valid()
+        is_expired = bool(badge.expires_at and badge.expires_at < timezone.now())
+        is_revoked = badge.revoked
+
+        # Fully valid credential only if signature matches, not expired, and not revoked
+        is_valid = bool(is_signature_valid and not is_expired and not is_revoked)
+
+        return Response({
+            'valid': is_valid,
+            'is_signature_valid': is_signature_valid,
+            'verification_id': str(badge.verification_id),
+            'badge_level': badge.badge_level,
+            'skill_category': {
+                'id': badge.skill_category.id,
+                'name': badge.skill_category.name,
+                'slug': badge.skill_category.slug if hasattr(badge.skill_category, 'slug') else ''
+            },
+            'overall_score': badge.score.overall_score if badge.score else 0,
+            'sub_scores': badge.score.sub_scores if badge.score else {},
+            'issued_at': badge.issued_at,
+            'expires_at': badge.expires_at,
+            'revoked': badge.revoked,
+            'signature': badge.signature
+        })
