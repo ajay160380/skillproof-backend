@@ -3,7 +3,9 @@ node_modules/
 venv/
 .venv/
 
-# Build output
+# Frontend standalone repo
+skillproof-frontend/
+
 dist/
 build/
 staticfiles/

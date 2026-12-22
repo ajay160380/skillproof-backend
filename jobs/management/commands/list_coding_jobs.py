@@ -38,3 +38,4 @@ class Command(BaseCommand):
                 f"{job.id:<5} {job.role_title[:30]:<32} {job.company_name[:23]:<25} {active_str:<8} {tests_str}"
             )
         self.stdout.write("-" * 95)
+

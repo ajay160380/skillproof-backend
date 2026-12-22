@@ -48,3 +48,4 @@ services:
         value: 3.12.0
       - key: DEBUG
         value: "False"
+

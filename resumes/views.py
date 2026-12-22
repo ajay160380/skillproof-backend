@@ -1,5 +1,7 @@
+import logging
 import os
 import tempfile
+from django.db import transaction
 from django.http import HttpResponseRedirect, Http404
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -12,6 +14,9 @@ from .utils import get_resume_download_url
 from skills.models import SkillTest
 from skills.utils import match_skills_to_tests
 
+logger = logging.getLogger(__name__)
+
+
 class ResumeUploadView(generics.CreateAPIView):
     serializer_class = ResumeUploadSerializer
     permission_classes = [IsAuthenticated]
@@ -20,12 +25,12 @@ class ResumeUploadView(generics.CreateAPIView):
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        
+
         extracted_text = ""
         uploaded_file = request.FILES.get('file')
         if uploaded_file:
             try:
-                ext = uploaded_file.name.split('.')[-1] if '.' in uploaded_file.name else 'pdf'
+                ext = os.path.splitext(uploaded_file.name)[1].lower().lstrip('.') or 'pdf'
                 with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
                     for chunk in uploaded_file.chunks():
                         tmp.write(chunk)
@@ -36,31 +41,32 @@ class ResumeUploadView(generics.CreateAPIView):
                 finally:
                     if os.path.exists(tmp_path):
                         os.remove(tmp_path)
-            except Exception as e:
-                print(f"Direct text extraction error during upload: {e}")
+            except Exception:
+                logger.exception("Direct text extraction error during resume upload")
             finally:
                 try:
                     uploaded_file.seek(0)
                 except Exception:
                     pass
-                
-        # Clean up any old resumes for this user so they don't linger
-        Resume.objects.filter(user=request.user).delete()
 
-        resume = serializer.save(user=request.user, extracted_text=extracted_text)
-        
-        # Dispatch task to extract skills
+        # Save new resume FIRST inside a transaction, then delete old ones only after save succeeds
+        with transaction.atomic():
+            old_resume_ids = list(
+                Resume.objects.filter(user=request.user).values_list('id', flat=True)
+            )
+            resume = serializer.save(user=request.user, extracted_text=extracted_text)
+            if old_resume_ids:
+                Resume.objects.filter(id__in=old_resume_ids).delete()
+
+        # Dispatch task asynchronously via Celery
         try:
             process_resume_skills.delay(resume.id)
-        except Exception as e:
-            print(f"Celery task dispatch warning: {e}, running synchronously...")
-            try:
-                process_resume_skills(resume.id)
-            except Exception as sync_err:
-                print(f"Synchronous resume processing error: {sync_err}")
-        
+        except Exception:
+            logger.exception("Celery dispatch failed for resume %s", resume.id)
+
         resume.refresh_from_db()
         return Response(ResumeSerializer(resume).data, status=status.HTTP_201_CREATED)
+
 
 class ResumeViewFileView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
@@ -72,6 +78,7 @@ class ResumeViewFileView(generics.GenericAPIView):
         signed_url = get_resume_download_url(resume.file)
         return HttpResponseRedirect(signed_url)
 
+
 class ResumeReparseView(generics.GenericAPIView):
     permission_classes = [IsAuthenticated]
     throttle_scope = 'ai_endpoints'
@@ -80,15 +87,18 @@ class ResumeReparseView(generics.GenericAPIView):
         resume = Resume.objects.filter(user=request.user).order_by('-uploaded_at').first()
         if not resume:
             return Response({"detail": "No resume found."}, status=status.HTTP_404_NOT_FOUND)
-            
+
+        resume.parsing_status = 'pending'
+        resume.save(update_fields=['parsing_status'])
         try:
-            process_resume_skills(resume.id)
-            resume.refresh_from_db()
-        except Exception as e:
-            print(f"Reparse error: {e}")
-            
+            process_resume_skills.delay(resume.id)
+        except Exception:
+            logger.exception("Celery dispatch failed during resume reparse for %s", resume.id)
+
+        resume.refresh_from_db()
         serializer = ResumeSerializer(resume)
-        return Response(serializer.data)
+        return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
+
 
 class MyResumeView(generics.RetrieveAPIView):
     serializer_class = ResumeSerializer
@@ -101,15 +111,7 @@ class MyResumeView(generics.RetrieveAPIView):
         resume = self.get_object()
         if not resume:
             return Response({"detail": "No resume found."}, status=status.HTTP_404_NOT_FOUND)
-            
-        # Self-healing: if resume is failed or pending or has no skills, parse it now!
-        if resume.parsing_status != 'completed' or not resume.extracted_skills:
-            try:
-                process_resume_skills(resume.id)
-                resume.refresh_from_db()
-            except Exception as e:
-                print(f"Self-healing parse error: {e}")
-                
+
         serializer = self.get_serializer(resume)
         return Response(serializer.data)
 

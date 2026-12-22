@@ -412,22 +412,23 @@ class BadgeMigrationTests(TransactionTestCase):
         call_command('migrate', 'badges', '0002', verbosity=0)
 
         # In 0002 schema, insert duplicate badges under different scores
+        from django.utils import timezone
         cursor = connection.cursor()
         cursor.execute('''
             INSERT INTO badges_badge (verification_id, badge_level, issued_at, user_id, skill_category_id, score_id)
-            VALUES (%s, %s, datetime('now'), %s, %s, %s)
-        ''', [str(uuid.uuid4()), 'bronze', user.id, category.id, score_low.id])
+            VALUES (%s, %s, %s, %s, %s, %s)
+        ''', [str(uuid.uuid4()), 'bronze', timezone.now(), user.id, category.id, score_low.id])
 
         cursor.execute('''
             INSERT INTO badges_badge (verification_id, badge_level, issued_at, user_id, skill_category_id, score_id)
-            VALUES (%s, %s, datetime('now'), %s, %s, %s)
-        ''', [str(uuid.uuid4()), 'platinum', user.id, category.id, score_high.id])
+            VALUES (%s, %s, %s, %s, %s, %s)
+        ''', [str(uuid.uuid4()), 'platinum', timezone.now(), user.id, category.id, score_high.id])
 
         cursor.execute('SELECT COUNT(*) FROM badges_badge WHERE user_id = %s AND skill_category_id = %s', [user.id, category.id])
         self.assertEqual(cursor.fetchone()[0], 2)
 
-        # Apply migration 0003: runs deduplication, adds unique constraint, backfills signatures
-        call_command('migrate', 'badges', '0003', verbosity=0)
+        # Apply migrations 0003, 0004, 0005: adds fields, dedupes & backfills signatures, adds unique constraint
+        call_command('migrate', 'badges', verbosity=0)
 
         remaining = Badge.objects.filter(user=user, skill_category=category)
         self.assertEqual(remaining.count(), 1)

@@ -1,5 +1,6 @@
 import os
 import logging
+import wave
 from datetime import timedelta
 from celery import shared_task
 from django.db import transaction
@@ -10,6 +11,38 @@ from .scoring import score_communication_test
 from badges.models import Badge
 
 logger = logging.getLogger(__name__)
+
+
+def _get_audio_duration_seconds(file_path: str) -> float:
+    """
+    Determine real audio duration in seconds.
+    Tries mutagen (if installed), then stdlib wave for WAV files.
+    Falls back to 30.0s with a warning if the format cannot be inspected.
+    """
+    if not file_path or not os.path.exists(file_path):
+        return 30.0
+
+    # 1. Optional mutagen support (handles mp3, webm, ogg, m4a, wav, etc.)
+    try:
+        import mutagen
+        audio = mutagen.File(file_path)
+        if audio is not None and getattr(audio, 'info', None) and audio.info.length:
+            return max(float(audio.info.length), 1.0)
+    except Exception:
+        pass
+
+    # 2. Stdlib WAV reader
+    try:
+        with wave.open(file_path, 'rb') as wav_file:
+            frames = wav_file.getnframes()
+            rate = wav_file.getframerate()
+            if rate > 0 and frames > 0:
+                return max(frames / float(rate), 1.0)
+    except Exception:
+        pass
+
+    logger.warning("Could not determine audio duration for %s; falling back to 30.0s", os.path.basename(file_path))
+    return 30.0
 
 
 @shared_task
@@ -68,7 +101,7 @@ def process_test_attempt(attempt_id: int):
                     attempt.save(update_fields=['status', 'failure_reason'])
                     raise FileNotFoundError(f"Recording file not found in storage: {audio_key}")
 
-                duration_seconds = 30.0
+                duration_seconds = _get_audio_duration_seconds(temp_path)
                 transcript = transcribe_audio(temp_path)
             finally:
                 if temp_path and temp_path != audio_key and os.path.exists(temp_path):

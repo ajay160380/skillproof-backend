@@ -8,8 +8,10 @@ python manage.py migrate --no-input
 # Collect static files
 python manage.py collectstatic --no-input
 
-# Start Celery worker in the background only if eager mode is explicitly disabled
-if [ "${CELERY_TASK_ALWAYS_EAGER}" = "False" ] || [ "${CELERY_TASK_ALWAYS_EAGER}" = "false" ]; then
+# Start Celery worker in the background ONLY if explicitly requested via START_EMBEDDED_WORKER
+# (In production render.yaml, Celery worker runs as its own separate background service)
+if [ "${START_EMBEDDED_WORKER}" = "true" ] || [ "${START_EMBEDDED_WORKER}" = "True" ]; then
+    echo "Starting embedded Celery worker..."
     celery -A config worker --loglevel=info --concurrency=1 --pool=solo &
 fi
 
