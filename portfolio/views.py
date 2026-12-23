@@ -1,34 +1,29 @@
 from rest_framework import viewsets, permissions
-from .models import PortfolioProject
-from .serializers import PortfolioProjectSerializer
+from .models import PortfolioProject, Experience, Education, Certification
+from .serializers import (
+    PortfolioProjectSerializer,
+    ExperienceSerializer,
+    EducationSerializer,
+    CertificationSerializer,
+)
+
 
 class IsOwnerOrReadOnly(permissions.BasePermission):
     """
-    Object-level permission to only allow owners of an object to edit it.
-    Assumes the model instance has an `user` attribute.
+    Allow anyone to view public profile sections; only the owner may modify.
     """
     def has_object_permission(self, request, view, obj):
-        # Read permissions are allowed to any request,
-        # so we'll always allow GET, HEAD or OPTIONS requests.
         if request.method in permissions.SAFE_METHODS:
             return True
-
-        # Instance must have an attribute named `user`.
         return obj.user == request.user
 
-class PortfolioProjectViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet for viewing and editing portfolio projects.
-    """
-    serializer_class = PortfolioProjectSerializer
-    permission_classes = [permissions.IsAuthenticated, IsOwnerOrReadOnly]
+
+class BaseUserSectionViewSet(viewsets.ModelViewSet):
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
+    model_cls = None
 
     def get_queryset(self):
-        """
-        Optionally restricts the returned projects to a given user,
-        by filtering against a `user_id` query parameter in the URL.
-        """
-        queryset = PortfolioProject.objects.all()
+        queryset = self.model_cls.objects.all()
         user_id = self.request.query_params.get('user_id')
         if user_id is not None:
             queryset = queryset.filter(user_id=user_id)
@@ -36,3 +31,23 @@ class PortfolioProjectViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
+
+class PortfolioProjectViewSet(BaseUserSectionViewSet):
+    serializer_class = PortfolioProjectSerializer
+    model_cls = PortfolioProject
+
+
+class ExperienceViewSet(BaseUserSectionViewSet):
+    serializer_class = ExperienceSerializer
+    model_cls = Experience
+
+
+class EducationViewSet(BaseUserSectionViewSet):
+    serializer_class = EducationSerializer
+    model_cls = Education
+
+
+class CertificationViewSet(BaseUserSectionViewSet):
+    serializer_class = CertificationSerializer
+    model_cls = Certification
