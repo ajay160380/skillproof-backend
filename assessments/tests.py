@@ -194,10 +194,9 @@ class AssessmentSecurityTests(TestCase):
 
         mock_resp = MagicMock(status_code=200)
         mock_resp.json.return_value = {
-            "run": {
-                "stdout": '__SP_JSON__[{"passed": true, "actual": "olleh", "expected": "olleh"}, {"passed": true, "actual": "foorPllikS", "expected": "foorPllikS"}]',
-                "stderr": "",
-            }
+            "status": "0",
+            "program_output": '__SP_JSON__[{"passed": true, "actual": "olleh", "expected": "olleh"}, {"passed": true, "actual": "foorPllikS", "expected": "foorPllikS"}]',
+            "program_error": "",
         }
 
         with patch("assessments.runner.requests.post", return_value=mock_resp):
@@ -465,10 +464,9 @@ class AssessmentSecurityTests(TestCase):
 
         mock_resp = MagicMock(status_code=200)
         mock_resp.json.return_value = {
-            "run": {
-                "stdout": '__SP_JSON__[{"passed": true, "actual": "4", "expected": "4"}, {"passed": false, "actual": "8", "expected": "9"}]',
-                "stderr": "",
-            }
+            "status": "0",
+            "program_output": '__SP_JSON__[{"passed": true, "actual": "4", "expected": "4"}, {"passed": false, "actual": "8", "expected": "9"}]',
+            "program_error": "",
         }
 
         with patch("assessments.runner.requests.post", return_value=mock_resp):

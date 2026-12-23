@@ -10,6 +10,14 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 PISTON_DEFAULT_URL = "https://emkc.org/api/v2/piston/execute"
+WANDBOX_API_URL = "https://wandbox.org/api/compile.json"
+
+WANDBOX_COMPILERS = {
+    "python": "cpython-3.14.10",
+    "javascript": "nodejs-20.17.0",
+    "c++": "gcc-13.2.0",
+    "c": "gcc-13.2.0-c",
+}
 
 
 class RunnerUnavailableError(Exception):
@@ -67,9 +75,50 @@ class PistonRunner:
         self.api_key = api_key if api_key is not None else getattr(settings, "RUNNER_API_KEY", "")
         self.timeout = timeout
 
+    def _execute_wandbox(self, language: str, content: str, stdin: str = "") -> Dict[str, Any]:
+        compiler = WANDBOX_COMPILERS.get(language)
+        if not compiler:
+            raise RunnerUnavailableError(f"Language '{language}' is not supported on Wandbox sandbox.")
+
+        payload = {
+            "compiler": compiler,
+            "code": content,
+            "stdin": stdin,
+        }
+        try:
+            resp = requests.post(WANDBOX_API_URL, json=payload, timeout=self.timeout)
+        except requests.RequestException as exc:
+            logger.exception("Wandbox runner request failed: %s", exc)
+            raise RunnerUnavailableError(f"Sandbox runner unreachable: {exc}") from exc
+
+        if resp.status_code != 200:
+            logger.warning("Wandbox runner returned HTTP %s: %s", resp.status_code, resp.text[:200])
+            raise RunnerUnavailableError(f"Sandbox runner returned HTTP {resp.status_code}.")
+
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise RunnerUnavailableError("Wandbox runner returned invalid JSON.") from exc
+
+        return {
+            "run": {
+                "stdout": data.get("program_output") or "",
+                "stderr": (data.get("program_error") or data.get("compiler_error") or ""),
+                "code": int(data.get("status", 0)) if str(data.get("status", "0")).isdigit() else 1,
+            }
+        }
+
     def _execute(self, language: str, filename: str, content: str, stdin: str = "") -> Dict[str, Any]:
         if not self.url:
             raise RunnerUnavailableError("RUNNER_URL is not configured.")
+
+        # If using the default public Piston URL (now whitelist-only as of Feb 2026) and no API key,
+        # use the free Wandbox sandbox directly for supported languages.
+        using_default_public_piston = (
+            self.url == PISTON_DEFAULT_URL and not self.api_key
+        )
+        if using_default_public_piston and language in WANDBOX_COMPILERS:
+            return self._execute_wandbox(language, content, stdin=stdin)
 
         headers = {"Content-Type": "application/json"}
         if self.api_key:
@@ -89,10 +138,16 @@ class PistonRunner:
             resp = requests.post(self.url, json=payload, headers=headers, timeout=self.timeout)
         except requests.RequestException as exc:
             logger.exception("Piston runner request failed: %s", exc)
+            if language in WANDBOX_COMPILERS:
+                logger.info("Falling back to Wandbox sandbox for %s", language)
+                return self._execute_wandbox(language, content, stdin=stdin)
             raise RunnerUnavailableError(f"Sandbox runner unreachable: {exc}") from exc
 
         if resp.status_code != 200:
             logger.warning("Piston runner returned HTTP %s: %s", resp.status_code, resp.text[:200])
+            if language in WANDBOX_COMPILERS and resp.status_code in (401, 403, 429, 500, 502, 503):
+                logger.info("Falling back to Wandbox sandbox for %s after HTTP %s", language, resp.status_code)
+                return self._execute_wandbox(language, content, stdin=stdin)
             raise RunnerUnavailableError(f"Sandbox runner returned HTTP {resp.status_code}.")
 
         try:
