@@ -4,7 +4,9 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
+from django.conf import settings
 from .serializers import RegisterSerializer, UserSerializer, PublicUserSerializer
+from .oauth import OAuthError, exchange_google_code, exchange_github_code, get_or_create_oauth_user
 from django.contrib.auth import get_user_model
 
 User = get_user_model()
@@ -84,3 +86,63 @@ class PublicProfileView(APIView):
         
         serializer = PublicUserSerializer(user)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class OAuthConfigView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        google_client_id = getattr(settings, 'GOOGLE_OAUTH_CLIENT_ID', '')
+        google_secret = getattr(settings, 'GOOGLE_OAUTH_CLIENT_SECRET', '')
+        github_client_id = getattr(settings, 'GITHUB_OAUTH_CLIENT_ID', '')
+        github_secret = getattr(settings, 'GITHUB_OAUTH_CLIENT_SECRET', '')
+        return Response({
+            'google': {
+                'enabled': bool(google_client_id and google_secret),
+                'client_id': google_client_id if (google_client_id and google_secret) else None,
+            },
+            'github': {
+                'enabled': bool(github_client_id and github_secret),
+                'client_id': github_client_id if (github_client_id and github_secret) else None,
+            },
+        })
+
+
+class BaseOAuthCallbackView(APIView):
+    permission_classes = [AllowAny]
+    throttle_scope = 'login'
+    provider_exchange = None
+
+    def post(self, request):
+        code = request.data.get('code')
+        redirect_uri = request.data.get('redirect_uri')
+        if not code or not isinstance(code, str):
+            return Response({'error': 'Authorization code is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not redirect_uri or not isinstance(redirect_uri, str):
+            return Response({'error': 'redirect_uri is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            profile = self.__class__.provider_exchange(code.strip(), redirect_uri.strip())
+            user, created = get_or_create_oauth_user(
+                email=profile['email'],
+                full_name=profile['full_name'],
+                github_url=profile.get('github_url'),
+            )
+        except OAuthError as exc:
+            return Response({'error': exc.message}, status=exc.status_code)
+
+        refresh = RefreshToken.for_user(user)
+        return Response({
+            'user': UserSerializer(user, context={'request': request}).data,
+            'refresh': str(refresh),
+            'access': str(refresh.access_token),
+            'created': created,
+        }, status=status.HTTP_200_OK)
+
+
+class GoogleOAuthView(BaseOAuthCallbackView):
+    provider_exchange = staticmethod(exchange_google_code)
+
+
+class GitHubOAuthView(BaseOAuthCallbackView):
+    provider_exchange = staticmethod(exchange_github_code)

@@ -187,3 +187,128 @@ class SecurityPrivilegeEscalationTests(TestCase):
         call_command("audit_privileged_users", "--demote", stdout=out_demote)
         sneaky_admin.refresh_from_db()
         self.assertEqual(sneaky_admin.role, "candidate")
+
+
+class OAuthTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_oauth_config_disabled_when_keys_missing(self):
+        from django.test import override_settings
+        with override_settings(
+            GOOGLE_OAUTH_CLIENT_ID="",
+            GOOGLE_OAUTH_CLIENT_SECRET="",
+            GITHUB_OAUTH_CLIENT_ID="",
+            GITHUB_OAUTH_CLIENT_SECRET="",
+        ):
+            res = self.client.get("/api/auth/oauth/config/")
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertFalse(res.data["google"]["enabled"])
+            self.assertFalse(res.data["github"]["enabled"])
+
+    def test_oauth_unconfigured_returns_503(self):
+        from django.test import override_settings
+        from rest_framework.test import APIRequestFactory
+        from accounts.views import GoogleOAuthView
+
+        factory = APIRequestFactory()
+        request = factory.post("/api/auth/oauth/google/", {
+            "code": "abc",
+            "redirect_uri": "http://localhost:5173/auth/callback/google",
+        }, format="json")
+        with override_settings(GOOGLE_OAUTH_CLIENT_ID="", GOOGLE_OAUTH_CLIENT_SECRET=""):
+            res = GoogleOAuthView.as_view()(request)
+            self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    def test_google_oauth_creates_candidate_user_and_returns_jwt(self):
+        from unittest.mock import patch, MagicMock
+        from django.test import override_settings
+
+        mock_token = MagicMock(status_code=200)
+        mock_token.json.return_value = {"access_token": "google-tok"}
+        mock_profile = MagicMock(status_code=200)
+        mock_profile.json.return_value = {
+            "email": "NewOAuth@Example.COM",
+            "email_verified": True,
+            "name": "OAuth User",
+        }
+
+        with override_settings(
+            GOOGLE_OAUTH_CLIENT_ID="gid",
+            GOOGLE_OAUTH_CLIENT_SECRET="gsec",
+            FRONTEND_URL="http://localhost:5173",
+        ), patch("accounts.oauth.requests.post", return_value=mock_token), \
+             patch("accounts.oauth.requests.get", return_value=mock_profile):
+            res = self.client.post("/api/auth/oauth/google/", {
+                "code": "valid-code",
+                "redirect_uri": "http://localhost:5173/auth/callback/google",
+                "role": "superadmin",  # attacker tries role escalation
+            })
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data["created"])
+        self.assertIn("access", res.data)
+        self.assertIn("refresh", res.data)
+        user = User.objects.get(email="newoauth@example.com")
+        self.assertEqual(user.role, "candidate")
+        self.assertFalse(user.has_usable_password())
+
+    def test_github_oauth_rejects_unverified_email(self):
+        from unittest.mock import patch, MagicMock
+        from django.test import override_settings
+
+        mock_token = MagicMock(status_code=200)
+        mock_token.json.return_value = {"access_token": "gh-tok"}
+        mock_profile = MagicMock(status_code=200)
+        mock_profile.json.return_value = {"login": "octocat", "name": "Octo", "html_url": "https://github.com/octocat"}
+        mock_emails = MagicMock(status_code=200)
+        mock_emails.json.return_value = [{"email": "unverified@example.com", "primary": True, "verified": False}]
+
+        with override_settings(
+            GITHUB_OAUTH_CLIENT_ID="ghid",
+            GITHUB_OAUTH_CLIENT_SECRET="ghsec",
+            FRONTEND_URL="http://localhost:5173",
+        ), patch("accounts.oauth.requests.post", return_value=mock_token), \
+             patch("accounts.oauth.requests.get", side_effect=[mock_profile, mock_emails]):
+            res = self.client.post("/api/auth/oauth/github/", {
+                "code": "gh-code",
+                "redirect_uri": "http://localhost:5173/auth/callback/github",
+            })
+
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.filter(email="unverified@example.com").exists())
+
+    def test_github_oauth_preserves_existing_user_role(self):
+        from unittest.mock import patch, MagicMock
+        from django.test import override_settings
+
+        existing = User.objects.create_user(
+            username="recruiter_gh",
+            email="recruiter_gh@example.com",
+            password="Password123!",
+            role="recruiter",
+        )
+
+        mock_token = MagicMock(status_code=200)
+        mock_token.json.return_value = {"access_token": "gh-tok"}
+        mock_profile = MagicMock(status_code=200)
+        mock_profile.json.return_value = {"login": "recgh", "name": "Recruiter", "html_url": "https://github.com/recgh"}
+        mock_emails = MagicMock(status_code=200)
+        mock_emails.json.return_value = [{"email": "recruiter_gh@example.com", "primary": True, "verified": True}]
+
+        with override_settings(
+            GITHUB_OAUTH_CLIENT_ID="ghid",
+            GITHUB_OAUTH_CLIENT_SECRET="ghsec",
+            FRONTEND_URL="http://localhost:5173",
+        ), patch("accounts.oauth.requests.post", return_value=mock_token), \
+             patch("accounts.oauth.requests.get", side_effect=[mock_profile, mock_emails]):
+            res = self.client.post("/api/auth/oauth/github/", {
+                "code": "gh-code",
+                "redirect_uri": "http://localhost:5173/auth/callback/github",
+            })
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertFalse(res.data["created"])
+        existing.refresh_from_db()
+        self.assertEqual(existing.role, "recruiter")
+        self.assertEqual(existing.github_url, "https://github.com/recgh")

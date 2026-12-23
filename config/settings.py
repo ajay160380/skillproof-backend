@@ -236,3 +236,10 @@ CELERY_TIMEZONE = TIME_ZONE
 # Only when a dedicated worker service is deployed, set CELERY_TASK_ALWAYS_EAGER=False in environment.
 CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=True)
 CELERY_TASK_EAGER_PROPAGATES = True
+
+# OAuth Providers (Google & GitHub)
+FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
+GOOGLE_OAUTH_CLIENT_ID = env('GOOGLE_OAUTH_CLIENT_ID', default='')
+GOOGLE_OAUTH_CLIENT_SECRET = env('GOOGLE_OAUTH_CLIENT_SECRET', default='')
+GITHUB_OAUTH_CLIENT_ID = env('GITHUB_OAUTH_CLIENT_ID', default='')
+GITHUB_OAUTH_CLIENT_SECRET = env('GITHUB_OAUTH_CLIENT_SECRET', default='')
