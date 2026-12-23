@@ -6,7 +6,15 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 from django.conf import settings
 from .serializers import RegisterSerializer, UserSerializer, PublicUserSerializer
-from .oauth import OAuthError, exchange_google_code, exchange_github_code, get_or_create_oauth_user
+from .oauth import (
+    OAuthError,
+    exchange_google_code,
+    exchange_github_code,
+    get_or_create_oauth_user,
+    create_onboarding_token,
+    verify_onboarding_token,
+    generate_unique_username,
+)
 from django.contrib.auth import get_user_model
 
 User = get_user_model()
@@ -111,6 +119,7 @@ class OAuthConfigView(APIView):
 class BaseOAuthCallbackView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'login'
+    provider_name = ''
     provider_exchange = None
 
     def post(self, request):
@@ -123,26 +132,116 @@ class BaseOAuthCallbackView(APIView):
 
         try:
             profile = self.__class__.provider_exchange(code.strip(), redirect_uri.strip())
-            user, created = get_or_create_oauth_user(
-                email=profile['email'],
-                full_name=profile['full_name'],
-                github_url=profile.get('github_url'),
-            )
         except OAuthError as exc:
             return Response({'error': exc.message}, status=exc.status_code)
+
+        normalized_email = profile['email'].strip().lower()
+        existing_user = User.objects.filter(email__iexact=normalized_email).first()
+        if existing_user:
+            if not existing_user.is_active:
+                return Response({'error': 'This account has been deactivated.'}, status=status.HTTP_403_FORBIDDEN)
+            if profile.get('github_url') and not existing_user.github_url:
+                existing_user.github_url = profile['github_url']
+                existing_user.save(update_fields=['github_url'])
+            refresh = RefreshToken.for_user(existing_user)
+            return Response({
+                'needs_onboarding': False,
+                'user': UserSerializer(existing_user, context={'request': request}).data,
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+                'created': False,
+            }, status=status.HTTP_200_OK)
+
+        # New user — DO NOT auto-create silently! Return signed onboarding token so user chooses role & profile details first.
+        suggested_username = generate_unique_username(normalized_email.split('@')[0])
+        token_payload = {
+            'provider': self.__class__.provider_name,
+            'email': normalized_email,
+            'full_name': profile['full_name'],
+            'github_url': profile.get('github_url'),
+        }
+        onboarding_token = create_onboarding_token(token_payload)
+        return Response({
+            'needs_onboarding': True,
+            'onboarding_token': onboarding_token,
+            'profile': {
+                **token_payload,
+                'suggested_username': suggested_username,
+            },
+        }, status=status.HTTP_200_OK)
+
+
+class GoogleOAuthView(BaseOAuthCallbackView):
+    provider_name = 'google'
+    provider_exchange = staticmethod(exchange_google_code)
+
+
+class GitHubOAuthView(BaseOAuthCallbackView):
+    provider_name = 'github'
+    provider_exchange = staticmethod(exchange_github_code)
+
+
+class CompleteOAuthOnboardingView(APIView):
+    """
+    Completes account creation after a new user signs in with Google or GitHub
+    and selects their role (candidate/recruiter) and profile details.
+    """
+    permission_classes = [AllowAny]
+    throttle_scope = 'register'
+
+    def post(self, request):
+        import re
+
+        token = request.data.get('onboarding_token')
+        if not token or not isinstance(token, str):
+            return Response({'error': 'Onboarding token is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            token_data = verify_onboarding_token(token)
+        except OAuthError as exc:
+            return Response({'error': exc.message}, status=exc.status_code)
+
+        email = (token_data.get('email') or '').strip().lower()
+        if not email:
+            return Response({'error': 'Invalid onboarding payload.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if User.objects.filter(email__iexact=email).exists():
+            return Response({'error': 'Account already exists. Please sign in.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Strictly restrict role to candidate or recruiter
+        role = (request.data.get('role') or 'candidate').strip().lower()
+        if role not in ('candidate', 'recruiter'):
+            return Response({'error': 'Role must be either candidate or recruiter.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        username = (request.data.get('username') or '').strip()
+        if len(username) < 3 or not re.match(r'^[\w]+$', username):
+            return Response({'error': 'Username must be at least 3 characters (letters, numbers, underscores only).'}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(username__iexact=username).exists():
+            return Response({'error': 'Username is already taken.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        full_name = (request.data.get('full_name') or token_data.get('full_name') or username).strip()[:255]
+        headline = (request.data.get('headline') or '').strip()[:255]
+        company_name = (request.data.get('company_name') or '').strip()[:255]
+        github_url = (request.data.get('github_url') or token_data.get('github_url') or '').strip()
+        if github_url and not (github_url.startswith('http://') or github_url.startswith('https://')):
+            github_url = f'https://{github_url}'
+
+        user = User(
+            email=email,
+            username=username,
+            full_name=full_name,
+            role=role,
+            headline=headline or None,
+            company_name=company_name or None,
+            github_url=github_url or None,
+        )
+        user.set_unusable_password()
+        user.save()
 
         refresh = RefreshToken.for_user(user)
         return Response({
             'user': UserSerializer(user, context={'request': request}).data,
             'refresh': str(refresh),
             'access': str(refresh.access_token),
-            'created': created,
-        }, status=status.HTTP_200_OK)
-
-
-class GoogleOAuthView(BaseOAuthCallbackView):
-    provider_exchange = staticmethod(exchange_google_code)
-
-
-class GitHubOAuthView(BaseOAuthCallbackView):
-    provider_exchange = staticmethod(exchange_github_code)
+            'created': True,
+        }, status=status.HTTP_201_CREATED)

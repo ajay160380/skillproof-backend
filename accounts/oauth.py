@@ -6,9 +6,25 @@ from urllib.parse import urlparse
 import requests
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+_onboarding_signer = TimestampSigner(salt='skillproof-oauth-onboarding')
+ONBOARDING_MAX_AGE_SECONDS = 900  # 15 minutes
+
+
+def create_onboarding_token(payload: dict) -> str:
+    return _onboarding_signer.sign_object(payload)
+
+
+def verify_onboarding_token(token: str) -> dict:
+    try:
+        return _onboarding_signer.unsign_object(token, max_age=ONBOARDING_MAX_AGE_SECONDS)
+    except SignatureExpired:
+        raise OAuthError("Onboarding session expired. Please sign in again.", status_code=400)
+    except BadSignature:
+        raise OAuthError("Invalid onboarding token.", status_code=400)
 
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"

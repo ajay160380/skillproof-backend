@@ -220,7 +220,7 @@ class OAuthTests(TestCase):
             res = GoogleOAuthView.as_view()(request)
             self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
 
-    def test_google_oauth_creates_candidate_user_and_returns_jwt(self):
+    def test_google_oauth_returns_onboarding_for_new_user_and_completes_safely(self):
         from unittest.mock import patch, MagicMock
         from django.test import override_settings
 
@@ -242,15 +242,39 @@ class OAuthTests(TestCase):
             res = self.client.post("/api/auth/oauth/google/", {
                 "code": "valid-code",
                 "redirect_uri": "http://localhost:5173/auth/callback/google",
-                "role": "superadmin",  # attacker tries role escalation
             })
 
+        # Should NOT create user silently — must return onboarding token first
         self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertTrue(res.data["created"])
-        self.assertIn("access", res.data)
-        self.assertIn("refresh", res.data)
+        self.assertTrue(res.data["needs_onboarding"])
+        self.assertIn("onboarding_token", res.data)
+        self.assertFalse(User.objects.filter(email="newoauth@example.com").exists())
+
+        token = res.data["onboarding_token"]
+
+        # Attacker tries to escalate role to superadmin during onboarding
+        res_bad_role = self.client.post("/api/auth/oauth/complete/", {
+            "onboarding_token": token,
+            "role": "superadmin",
+            "username": "newoauth_user",
+        })
+        self.assertEqual(res_bad_role.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid onboarding creates account with chosen role and optional GitHub link
+        res_done = self.client.post("/api/auth/oauth/complete/", {
+            "onboarding_token": token,
+            "role": "recruiter",
+            "username": "newoauth_user",
+            "full_name": "OAuth Recruiter",
+            "github_url": "github.com/newoauth",
+            "company_name": "Acme Labs",
+        })
+        self.assertEqual(res_done.status_code, status.HTTP_201_CREATED)
+        self.assertIn("access", res_done.data)
+        self.assertIn("refresh", res_done.data)
         user = User.objects.get(email="newoauth@example.com")
-        self.assertEqual(user.role, "candidate")
+        self.assertEqual(user.role, "recruiter")
+        self.assertEqual(user.github_url, "https://github.com/newoauth")
         self.assertFalse(user.has_usable_password())
 
     def test_github_oauth_rejects_unverified_email(self):
