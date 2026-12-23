@@ -22,6 +22,7 @@ class TestAttempt(models.Model):
     keystroke_log = models.JSONField(null=True, blank=True)
     raw_transcript = models.TextField(null=True, blank=True)
     failure_reason = models.CharField(max_length=100, null=True, blank=True)
+    assigned_question = models.JSONField(null=True, blank=True)
 
     class Meta:
         indexes = [

@@ -188,8 +188,9 @@ def process_test_attempt(attempt_id: int):
             from assessments.scoring import score_coding_test
 
             code_submission = attempt.code_submission or ''
-            test_cases = attempt.test.test_cases or []
-            language = detect_language(
+            assigned = attempt.assigned_question if isinstance(attempt.assigned_question, dict) else None
+            test_cases = (assigned.get('test_cases') if assigned else None) or attempt.test.test_cases or []
+            language = (assigned.get('language') if assigned else None) or detect_language(
                 attempt.test.category.name if attempt.test.category else '',
                 attempt.test.title or ''
             )

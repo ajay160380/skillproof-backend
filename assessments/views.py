@@ -88,14 +88,91 @@ class StartAttemptView(APIView):
                 'error': f'Maximum allowed attempts ({max_attempts}) reached for this assessment. You may retake it after the {cooldown_days}-day cooldown period.'
             }, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
-        # 3. Create fresh attempt
+        # 3. Create fresh attempt (assign a non-repeating, resume-aware coding question)
+        assigned_question = None
+        if test.test_type == 'coding':
+            from .runner import detect_language
+            from .question_bank import pick_question_for_attempt
+            lang = detect_language(test.category.name if test.category else '', test.title or '')
+            assigned_question = pick_question_for_attempt(request.user, test, language=lang)
+
         attempt = TestAttempt.objects.create(
             user=request.user,
             test=test,
             status='in_progress',
-            started_at=timezone.now()
+            started_at=timezone.now(),
+            assigned_question=assigned_question,
         )
-        return Response({'attempt_id': attempt.id, 'resumed': False}, status=status.HTTP_201_CREATED)
+        return Response({
+            'attempt_id': attempt.id,
+            'resumed': False,
+            'assigned_question': assigned_question,
+        }, status=status.HTTP_201_CREATED)
+
+
+class RunCodeView(APIView):
+    """
+    Runs candidate code against sample/assigned test cases using the external Piston sandbox
+    without completing or consuming the attempt.
+    """
+    permission_classes = [IsAuthenticated]
+    throttle_scope = 'code_submit'
+
+    def post(self, request):
+        from .runner import PistonRunner, RunnerUnavailableError, detect_language
+
+        code = request.data.get('code_submission', '')
+        attempt_id = request.data.get('attempt_id')
+        if not isinstance(code, str) or not code.strip():
+            return Response(
+                {"error": "Please write some code before running."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        test_cases = []
+        language = 'python'
+
+        if attempt_id:
+            attempt = get_object_or_404(TestAttempt, pk=attempt_id, user=request.user)
+            assigned = attempt.assigned_question if isinstance(attempt.assigned_question, dict) else None
+            test_cases = (assigned.get('test_cases') if assigned else None) or attempt.test.test_cases or []
+            language = (assigned.get('language') if assigned else None) or detect_language(
+                attempt.test.category.name if attempt.test.category else '',
+                attempt.test.title or '',
+            )
+        else:
+            test_id = request.data.get('test_id')
+            if test_id:
+                test = get_object_or_404(SkillTest, pk=test_id, is_active=True)
+                test_cases = test.test_cases or []
+                language = detect_language(test.category.name if test.category else '', test.title or '')
+
+        if not test_cases:
+            return Response(
+                {"error": "No automated test cases are configured for this assessment."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            runner = PistonRunner()
+            result = runner.run_tests(code, test_cases, language=language)
+        except RunnerUnavailableError as exc:
+            return Response(
+                {
+                    "error": "runner_unavailable",
+                    "message": "Automated code sandbox is temporarily unavailable. Please try again in a moment.",
+                    "detail": str(exc),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        return Response({
+            "passed": result.passed,
+            "total": result.total,
+            "pass_rate": result.pass_rate,
+            "language": language,
+            "details": result.details,
+        }, status=status.HTTP_200_OK)
 
 class SubmitAttemptView(APIView):
     permission_classes = [IsAuthenticated]

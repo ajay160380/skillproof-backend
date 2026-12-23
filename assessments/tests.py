@@ -422,6 +422,68 @@ class AssessmentSecurityTests(TestCase):
         # Penalty is capped at 30, so overall_score is 99 - 30 = 69, NOT 0!
         self.assertEqual(res["overall_score"], 69)
 
+    def test_start_attempt_assigns_non_repeating_coding_questions(self):
+        coding_test = SkillTest.objects.create(
+            category=self.category,
+            title="Python Dynamic Challenge",
+            difficulty="medium",
+            duration_minutes=30,
+            test_type="coding",
+            max_attempts=5,
+        )
+
+        # First coding attempt
+        res1 = self.client.post("/api/assessments/start/", {"test_id": coding_test.id})
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+        q1 = res1.data.get("assigned_question")
+        self.assertIsInstance(q1, dict)
+        self.assertIn("id", q1)
+        self.assertTrue(len(q1.get("test_cases", [])) >= 2)
+
+        # Complete first attempt so a second one can be started
+        TestAttempt.objects.filter(id=res1.data["attempt_id"]).update(status="completed")
+
+        # Second coding attempt must receive a DIFFERENT question
+        res2 = self.client.post("/api/assessments/start/", {"test_id": coding_test.id})
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        q2 = res2.data.get("assigned_question")
+        self.assertIsInstance(q2, dict)
+        self.assertNotEqual(q1["id"], q2["id"])
+
+    def test_run_code_endpoint_returns_sandbox_results(self):
+        from unittest.mock import patch, MagicMock
+
+        coding_test = SkillTest.objects.create(
+            category=self.category,
+            title="Python Sandbox Run",
+            difficulty="medium",
+            duration_minutes=30,
+            test_type="coding",
+        )
+        res_start = self.client.post("/api/assessments/start/", {"test_id": coding_test.id})
+        attempt_id = res_start.data["attempt_id"]
+
+        mock_resp = MagicMock(status_code=200)
+        mock_resp.json.return_value = {
+            "run": {
+                "stdout": '__SP_JSON__[{"passed": true, "actual": "4", "expected": "4"}, {"passed": false, "actual": "8", "expected": "9"}]',
+                "stderr": "",
+            }
+        }
+
+        with patch("assessments.runner.requests.post", return_value=mock_resp):
+            res = self.client.post(
+                "/api/assessments/run-code/",
+                {"attempt_id": attempt_id, "code_submission": "def solve(x): return 4"},
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["passed"], 1)
+        self.assertEqual(res.data["total"], len(res_start.data["assigned_question"]["test_cases"]))
+        # Attempt must still be in_progress after Run Code
+        self.assertEqual(TestAttempt.objects.get(id=attempt_id).status, "in_progress")
+
 
 class BadgeMigrationTests(TransactionTestCase):
     def test_migration_deduplication_and_backfill_logic(self):

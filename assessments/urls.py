@@ -1,8 +1,9 @@
 from django.urls import path
-from .views import StartAttemptView, SubmitAttemptView, AttemptDetailView, MyAttemptsListView, StatusCheckView, AnalyticsView, SkillInsightsView
+from .views import StartAttemptView, SubmitAttemptView, AttemptDetailView, MyAttemptsListView, StatusCheckView, AnalyticsView, SkillInsightsView, RunCodeView
 
 urlpatterns = [
     path('start/', StartAttemptView.as_view(), name='start_attempt'),
+    path('run-code/', RunCodeView.as_view(), name='run_code'),
     path('analytics/', AnalyticsView.as_view(), name='analytics'),
     path('skill-insights/', SkillInsightsView.as_view(), name='skill_insights'),
     path('<int:pk>/submit/', SubmitAttemptView.as_view(), name='submit_attempt'),
