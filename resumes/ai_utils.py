@@ -28,21 +28,23 @@ def extract_text_from_file(file_path: str) -> str:
     return ""
 
 def extract_skills_via_keywords(text: str) -> list:
-    # Fallback keyword list
+    # Comprehensive fallback keyword list
     common_skills = [
-        "Python", "Java", "C++", "C#", "JavaScript", "TypeScript", "React", "Angular", "Vue",
-        "Node.js", "Django", "Flask", "Spring", "SQL", "MySQL", "PostgreSQL", "MongoDB", "AWS",
-        "Azure", "GCP", "Docker", "Kubernetes", "Machine Learning", "Data Science", "UI/UX Design",
-        "Communication", "Team Leadership", "Project Management", "Agile", "Scrum", "Git",
-        "Linux", "Cybersecurity", "Blockchain", "DevOps", "HTML", "CSS", "Tailwind"
+        "Python", "Java", "C++", "C#", "JavaScript", "TypeScript", "React", "Next.js", "React Native",
+        "Angular", "Vue", "Node.js", "Django", "Django REST Framework", "FastAPI", "Flask", "Spring",
+        "REST APIs", "WebSockets", "SQL", "MySQL", "PostgreSQL", "MongoDB", "Pandas", "NumPy",
+        "Scikit-learn", "TensorFlow", "Feature Engineering", "Data Visualization", "MS Excel",
+        "Generative AI", "Prompt Engineering", "LLM Integration", "Machine Learning", "Data Science",
+        "AWS", "Azure", "GCP", "Firebase", "Docker", "Kubernetes", "CI/CD", "Git", "GitHub",
+        "Linux", "Cybersecurity", "Blockchain", "DevOps", "HTML", "CSS", "Tailwind",
+        "UI/UX Design", "Communication", "Problem Solving", "Debugging"
     ]
     extracted = []
     text_lower = text.lower()
     for skill in common_skills:
-        # Use regex to match whole words where possible or just simple substring
         if re.search(r'\b' + re.escape(skill.lower()) + r'\b', text_lower):
             extracted.append(skill)
-    return extracted[:12]
+    return extracted[:15]
 
 def extract_skills_via_ai(text: str) -> list:
     if not text or not text.strip():
@@ -51,21 +53,28 @@ def extract_skills_via_ai(text: str) -> list:
         return extract_skills_via_keywords(text)
         
     prompt = f"""
-    Extract a clean list of the top 3 to 5 most important HARD technical skills (e.g., programming languages, frameworks, core technical tools) mentioned in this resume text.
-    Do NOT include generic soft skills like "Adaptability", "Time Management", "Communication", or "Problem-solving".
-    Do NOT include trivial or tiny skills.
-    Return ONLY a JSON array of skill strings, no markdown, no explanation, maximum of 5 skills, ordered by how prominently they're featured:
+    Extract a clean, comprehensive list of the 10 to 15 most relevant technical skills (programming languages, frameworks, databases, data/ML tools, AI/cloud/DevOps tools) mentioned in this resume text.
+    Include "Communication" if it is explicitly listed under skills. Skip filler soft skills like "Time Management", "Adaptability", or "Teamwork".
+    Return ONLY a JSON array of concise skill strings (no markdown, no explanation, max 15 skills), ordered by prominence:
 
-    Resume text: {text[:5000]}
+    Resume text: {text[:6000]}
 
-    Example output format: ["Python", "React", "AWS", "SQL", "Docker"]
+    Example output format: ["Python", "Django", "FastAPI", "SQL", "PostgreSQL", "Pandas", "NumPy", "Scikit-learn", "React", "Next.js", "Generative AI", "Git & GitHub", "REST APIs"]
     """
     
     try:
         from config.ai_service import call_groq_json
-        skills_list = call_groq_json([{"role": "user", "content": prompt}], temperature=0.2, max_tokens=200)
+        skills_list = call_groq_json([{"role": "user", "content": prompt}], temperature=0.2, max_tokens=400)
         if isinstance(skills_list, list) and len(skills_list) > 0:
-            return [str(s).strip() for s in skills_list[:12] if str(s).strip()]
+            # Deduplicate preserving order
+            seen = set()
+            clean = []
+            for s in skills_list[:15]:
+                val = str(s).strip()
+                if val and val.lower() not in seen:
+                    seen.add(val.lower())
+                    clean.append(val)
+            return clean
     except Exception as e:
         print(f"Groq skill extraction failed: {e}")
 
