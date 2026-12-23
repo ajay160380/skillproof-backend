@@ -11,368 +11,256 @@ def root_view(request):
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SkillProof API — Status</title>
+    <title>SkillProof API</title>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        :root {
-            --bg: #070709;
-            --surface: rgba(18, 18, 22, 0.82);
-            --border: rgba(255, 255, 255, 0.08);
-            --border-hover: rgba(16, 185, 129, 0.45);
-            --text: #f4f4f5;
-            --muted: #a1a1aa;
-            --dim: #71717a;
-            --accent: #10b981;
-            --accent-glow: rgba(16, 185, 129, 0.25);
-        }
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
-            background: var(--bg);
-            color: var(--text);
+            background: #09090b;
+            color: #fafafa;
             min-height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
-            padding: 2rem 1.25rem;
-            overflow-x: hidden;
+            padding: 24px;
+            -webkit-font-smoothing: antialiased;
             position: relative;
+            overflow: hidden;
         }
-        /* Subtle animated background grid & aurora glows */
-        .bg-grid {
+        .glow {
             position: fixed;
-            inset: 0;
-            background-image:
-                linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
-            background-size: 48px 48px;
-            mask-image: radial-gradient(ellipse 65% 60% at 50% 50%, #000 30%, transparent 100%);
-            -webkit-mask-image: radial-gradient(ellipse 65% 60% at 50% 50%, #000 30%, transparent 100%);
-            pointer-events: none;
-            z-index: 0;
-        }
-        .orb {
-            position: fixed;
+            width: 560px;
+            height: 560px;
             border-radius: 50%;
-            filter: blur(110px);
+            background: radial-gradient(circle, rgba(16, 185, 129, 0.11) 0%, transparent 65%);
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -55%);
             pointer-events: none;
-            z-index: 0;
-            animation: drift 14s ease-in-out infinite alternate;
+            animation: breathe 8s ease-in-out infinite alternate;
         }
-        .orb-1 {
-            width: 420px; height: 420px;
-            background: rgba(16, 185, 129, 0.14);
-            top: -120px; left: 10%;
+        @keyframes breathe {
+            0% { transform: translate(-50%, -55%) scale(0.95); opacity: 0.7; }
+            100% { transform: translate(-50%, -55%) scale(1.08); opacity: 1; }
         }
-        .orb-2 {
-            width: 360px; height: 360px;
-            background: rgba(59, 130, 246, 0.10);
-            bottom: -100px; right: 12%;
-            animation-delay: -7s;
-        }
-        @keyframes drift {
-            0% { transform: translate(0, 0) scale(1); }
-            100% { transform: translate(35px, 25px) scale(1.08); }
-        }
-        @keyframes fadeUp {
-            from { opacity: 0; transform: translateY(18px); }
+        @keyframes rise {
+            from { opacity: 0; transform: translateY(14px); }
             to { opacity: 1; transform: translateY(0); }
         }
-        @keyframes pulseRing {
-            0% { transform: scale(0.95); opacity: 0.9; }
-            70% { transform: scale(2.1); opacity: 0; }
-            100% { transform: scale(2.1); opacity: 0; }
+        @keyframes ping {
+            0% { transform: scale(1); opacity: 0.75; }
+            75%, 100% { transform: scale(2.4); opacity: 0; }
         }
-        @keyframes shimmer {
-            0% { background-position: -200% 0; }
-            100% { background-position: 200% 0; }
-        }
-        .container {
+        .card {
             position: relative;
             z-index: 1;
             width: 100%;
-            max-width: 760px;
-            animation: fadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+            max-width: 440px;
+            background: rgba(17, 17, 20, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 20px;
+            padding: 32px;
+            box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.8);
+            animation: rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
         }
-        .card {
-            background: var(--surface);
-            backdrop-filter: blur(22px);
-            -webkit-backdrop-filter: blur(22px);
-            border: 1px solid var(--border);
-            border-radius: 24px;
-            padding: 2.5rem;
-            box-shadow: 0 25px 60px -15px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.06);
-        }
-        .topbar {
+        .header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 1rem;
-            margin-bottom: 2rem;
-        }
-        .brand {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
+            margin-bottom: 24px;
         }
         .logo {
-            width: 40px; height: 40px;
-            border-radius: 12px;
-            background: #ffffff;
-            color: #070709;
+            width: 34px;
+            height: 34px;
+            border-radius: 9px;
+            background: #fafafa;
+            color: #09090b;
             font-weight: 800;
-            font-size: 1.15rem;
+            font-size: 15px;
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 4px 18px rgba(255,255,255,0.12);
         }
-        .brand-name { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; }
-        .brand-sub { font-size: 0.72rem; color: var(--dim); font-family: ui-monospace, SFMono-Regular, monospace; text-transform: uppercase; letter-spacing: 0.1em; }
-        .status-pill {
+        .status {
             display: inline-flex;
             align-items: center;
-            gap: 0.55rem;
-            padding: 0.45rem 0.9rem;
-            border-radius: 999px;
-            background: rgba(16, 185, 129, 0.1);
-            border: 1px solid rgba(16, 185, 129, 0.28);
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 500;
             color: #34d399;
+            background: rgba(16, 185, 129, 0.09);
+            border: 1px solid rgba(16, 185, 129, 0.22);
+            padding: 5px 11px;
+            border-radius: 999px;
             font-family: ui-monospace, SFMono-Regular, monospace;
-            font-size: 0.72rem;
-            font-weight: 600;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
         }
-        .dot-wrap { position: relative; width: 9px; height: 9px; display: inline-flex; align-items: center; justify-content: center; }
-        .dot-core { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); position: relative; z-index: 1; }
-        .dot-ping { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulseRing 2s cubic-bezier(0, 0, 0.2, 1) infinite; }
+        .dot {
+            position: relative;
+            width: 7px;
+            height: 7px;
+            display: inline-flex;
+        }
+        .dot::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: #10b981;
+            animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+        .dot::after {
+            content: "";
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #10b981;
+            position: relative;
+        }
         h1 {
-            font-size: clamp(1.9rem, 4vw, 2.5rem);
-            font-weight: 750;
-            letter-spacing: -0.035em;
-            line-height: 1.15;
-            margin-bottom: 0.75rem;
-            background: linear-gradient(110deg, #ffffff 30%, #a1a1aa 50%, #ffffff 70%);
-            background-size: 200% auto;
-            -webkit-background-clip: text;
-            background-clip: text;
-            color: transparent;
-            animation: shimmer 7s linear infinite;
+            font-size: 24px;
+            font-weight: 650;
+            letter-spacing: -0.03em;
+            margin-bottom: 6px;
         }
-        .subtitle {
-            color: var(--muted);
-            font-size: 0.98rem;
-            line-height: 1.6;
-            max-width: 58ch;
-            margin-bottom: 2rem;
+        .tagline {
+            font-size: 14px;
+            color: #a1a1aa;
+            line-height: 1.5;
+            margin-bottom: 24px;
         }
-        .metrics {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 0.85rem;
-            margin-bottom: 2rem;
+        .list {
+            border-top: 1px solid rgba(255, 255, 255, 0.07);
+            margin-bottom: 24px;
         }
-        .metric {
-            background: rgba(255,255,255,0.025);
-            border: 1px solid var(--border);
-            border-radius: 14px;
-            padding: 1rem 1.1rem;
-            transition: border-color 0.2s, transform 0.2s;
-        }
-        .metric:hover { border-color: var(--border-hover); transform: translateY(-2px); }
-        .metric-label { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); margin-bottom: 0.35rem; }
-        .metric-value { font-size: 1.05rem; font-weight: 650; color: #fff; font-family: ui-monospace, SFMono-Regular, monospace; }
-        .metric-value.green { color: #34d399; }
-        .section-title {
-            font-family: ui-monospace, SFMono-Regular, monospace;
-            font-size: 0.7rem;
-            text-transform: uppercase;
-            letter-spacing: 0.1em;
-            color: var(--dim);
-            margin-bottom: 0.8rem;
-        }
-        .endpoints {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 0.65rem;
-            margin-bottom: 2rem;
-        }
-        .ep {
+        .row {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0.72rem 0.95rem;
-            border-radius: 12px;
-            background: rgba(255,255,255,0.02);
-            border: 1px solid var(--border);
+            padding: 12px 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
             text-decoration: none;
-            color: var(--text);
-            transition: all 0.2s ease;
-            font-size: 0.85rem;
+            color: #e4e4e7;
+            font-size: 13px;
+            transition: color 0.18s ease, transform 0.18s ease;
         }
-        .ep:hover {
-            border-color: var(--border-hover);
-            background: rgba(16, 185, 129, 0.05);
-            transform: translateX(2px);
+        .row:hover {
+            color: #ffffff;
+            transform: translateX(3px);
         }
-        .ep-path { font-family: ui-monospace, SFMono-Regular, monospace; color: #e4e4e7; font-size: 0.8rem; }
-        .ep-tag { font-size: 0.7rem; color: var(--dim); }
+        .row-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 12.5px;
+        }
+        .row-right {
+            font-size: 12px;
+            color: #71717a;
+            transition: color 0.18s ease;
+        }
+        .row:hover .row-right { color: #34d399; }
         .actions {
             display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 0.85rem;
-            padding-top: 1.5rem;
-            border-top: 1px solid var(--border);
+            gap: 10px;
         }
-        .btn-group { display: flex; gap: 0.7rem; flex-wrap: wrap; }
         .btn {
+            flex: 1;
             display: inline-flex;
             align-items: center;
-            gap: 0.45rem;
-            padding: 0.65rem 1.15rem;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px 14px;
             border-radius: 10px;
-            font-size: 0.85rem;
-            font-weight: 600;
+            font-size: 13.5px;
+            font-weight: 550;
             text-decoration: none;
             cursor: pointer;
             border: 1px solid transparent;
-            transition: all 0.2s ease;
+            transition: all 0.18s ease;
             font-family: inherit;
         }
         .btn-primary {
-            background: var(--accent);
-            color: #052e16;
-            box-shadow: 0 6px 22px var(--accent-glow);
+            background: #fafafa;
+            color: #09090b;
         }
-        .btn-primary:hover { background: #34d399; transform: translateY(-1px); }
-        .btn-secondary {
-            background: rgba(255,255,255,0.04);
-            border-color: var(--border);
-            color: var(--text);
+        .btn-primary:hover {
+            background: #e4e4e7;
+            transform: translateY(-1px);
         }
-        .btn-secondary:hover { border-color: rgba(255,255,255,0.22); background: rgba(255,255,255,0.08); }
-        .footer-note { font-size: 0.75rem; color: var(--dim); font-family: ui-monospace, SFMono-Regular, monospace; }
-        @media (max-width: 640px) {
-            .card { padding: 1.6rem; }
-            .metrics { grid-template-columns: 1fr; }
-            .endpoints { grid-template-columns: 1fr; }
+        .btn-ghost {
+            background: transparent;
+            border-color: rgba(255, 255, 255, 0.12);
+            color: #d4d4d8;
+        }
+        .btn-ghost:hover {
+            border-color: rgba(255, 255, 255, 0.28);
+            color: #ffffff;
         }
     </style>
 </head>
 <body>
-    <div class="bg-grid"></div>
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
+    <div class="glow"></div>
 
-    <main class="container">
-        <section class="card">
-            <div class="topbar">
-                <div class="brand">
-                    <div class="logo">S</div>
-                    <div>
-                        <div class="brand-name">SkillProof Backend</div>
-                        <div class="brand-sub">Django REST · AI Verification API</div>
-                    </div>
-                </div>
-                <div class="status-pill">
-                    <span class="dot-wrap">
-                        <span class="dot-ping"></span>
-                        <span class="dot-core"></span>
-                    </span>
-                    All Systems Operational
-                </div>
+    <main class="card">
+        <div class="header">
+            <div class="logo">S</div>
+            <div class="status" id="status-pill">
+                <span class="dot"></span>
+                <span id="status-text">Online</span>
             </div>
+        </div>
 
-            <h1>SkillProof API Engine</h1>
-            <p class="subtitle">
-                Core backend powering OAuth authentication, skill assessments, HMAC-signed badges, resume parsing, job matching, and AI career guidance.
-            </p>
+        <h1>SkillProof API</h1>
+        <p class="tagline">Simple, secure backend powering verified skill assessments and OAuth sign-in.</p>
 
-            <div class="metrics">
-                <div class="metric">
-                    <div class="metric-label">Status</div>
-                    <div class="metric-value green" id="health-status">200 OK</div>
-                </div>
-                <div class="metric">
-                    <div class="metric-label">API Latency</div>
-                    <div class="metric-value" id="latency">measuring...</div>
-                </div>
-                <div class="metric">
-                    <div class="metric-label">Auth Providers</div>
-                    <div class="metric-value">JWT · OAuth</div>
-                </div>
-            </div>
+        <nav class="list" aria-label="API Endpoints">
+            <a class="row" href="/api/health/">
+                <span class="row-left">/api/health/</span>
+                <span class="row-right">Health &nearr;</span>
+            </a>
+            <a class="row" href="/api/auth/oauth/config/">
+                <span class="row-left">/api/auth/oauth/config/</span>
+                <span class="row-right">OAuth &nearr;</span>
+            </a>
+            <a class="row" href="/api/skills/">
+                <span class="row-left">/api/skills/</span>
+                <span class="row-right">Skills &nearr;</span>
+            </a>
+            <a class="row" href="/api/jobs/">
+                <span class="row-left">/api/jobs/</span>
+                <span class="row-right">Jobs &nearr;</span>
+            </a>
+            <a class="row" href="/admin/">
+                <span class="row-left">/admin/</span>
+                <span class="row-right">Admin &nearr;</span>
+            </a>
+        </nav>
 
-            <div class="section-title">Primary Endpoints</div>
-            <div class="endpoints">
-                <a class="ep" href="/api/health/">
-                    <span class="ep-path">/api/health/</span>
-                    <span class="ep-tag">Health</span>
-                </a>
-                <a class="ep" href="/api/auth/oauth/config/">
-                    <span class="ep-path">/api/auth/oauth/config/</span>
-                    <span class="ep-tag">OAuth</span>
-                </a>
-                <a class="ep" href="/api/skills/">
-                    <span class="ep-path">/api/skills/</span>
-                    <span class="ep-tag">Assessments</span>
-                </a>
-                <a class="ep" href="/api/jobs/">
-                    <span class="ep-path">/api/jobs/</span>
-                    <span class="ep-tag">Jobs</span>
-                </a>
-                <a class="ep" href="/api/badges/">
-                    <span class="ep-path">/api/badges/</span>
-                    <span class="ep-tag">Badges</span>
-                </a>
-                <a class="ep" href="/admin/">
-                    <span class="ep-path">/admin/</span>
-                    <span class="ep-tag">Admin</span>
-                </a>
-            </div>
-
-            <div class="actions">
-                <div class="btn-group">
-                    <a class="btn btn-primary" href="https://skillproof-eight.vercel.app" target="_blank" rel="noopener noreferrer">
-                        Open SkillProof App &rarr;
-                    </a>
-                    <button class="btn btn-secondary" type="button" id="ping-btn">
-                        Ping Health
-                    </button>
-                </div>
-                <div class="footer-note">v1 · REST JSON · HTTPS</div>
-            </div>
-        </section>
+        <div class="actions">
+            <a class="btn btn-primary" href="https://skillproof-eight.vercel.app" target="_blank" rel="noopener noreferrer">
+                Open App &rarr;
+            </a>
+            <button class="btn btn-ghost" type="button" id="ping-btn">Check Status</button>
+        </div>
     </main>
 
     <script>
-        async function checkHealth() {
-            const statusEl = document.getElementById('health-status');
-            const latencyEl = document.getElementById('latency');
+        async function ping() {
+            const textEl = document.getElementById('status-text');
             const start = performance.now();
             try {
                 const res = await fetch('/api/health/', { cache: 'no-store' });
                 const ms = Math.round(performance.now() - start);
-                if (res.ok) {
-                    statusEl.textContent = res.status + ' OK';
-                    statusEl.style.color = '#34d399';
-                    latencyEl.textContent = ms + ' ms';
-                } else {
-                    statusEl.textContent = res.status + ' ERR';
-                    statusEl.style.color = '#f87171';
-                    latencyEl.textContent = ms + ' ms';
-                }
-            } catch (err) {
-                statusEl.textContent = 'OFFLINE';
-                statusEl.style.color = '#f87171';
-                latencyEl.textContent = '--';
+                textEl.textContent = res.ok ? `Online · ${ms}ms` : `Error ${res.status}`;
+            } catch {
+                textEl.textContent = 'Offline';
             }
         }
-        document.getElementById('ping-btn').addEventListener('click', checkHealth);
-        checkHealth();
+        document.getElementById('ping-btn').addEventListener('click', ping);
+        ping();
     </script>
 </body>
 </html>
