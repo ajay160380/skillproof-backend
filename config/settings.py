@@ -243,3 +243,7 @@ GOOGLE_OAUTH_CLIENT_ID = env('GOOGLE_OAUTH_CLIENT_ID', default='')
 GOOGLE_OAUTH_CLIENT_SECRET = env('GOOGLE_OAUTH_CLIENT_SECRET', default='')
 GITHUB_OAUTH_CLIENT_ID = env('GITHUB_OAUTH_CLIENT_ID', default='')
 GITHUB_OAUTH_CLIENT_SECRET = env('GITHUB_OAUTH_CLIENT_SECRET', default='')
+
+# Code Execution Sandbox Runner (Piston / compatible HTTP API)
+RUNNER_URL = env('RUNNER_URL', default='https://emkc.org/api/v2/piston/execute')
+RUNNER_API_KEY = env('RUNNER_API_KEY', default='')

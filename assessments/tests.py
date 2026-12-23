@@ -168,6 +168,49 @@ class AssessmentSecurityTests(TestCase):
             self.assertEqual(res_invalid["scoring_method"], "fallback")
             self.assertIsInstance(res_invalid["overall_score"], int)
 
+    def test_coding_runner_success_with_piston_creates_score_and_badge(self):
+        from unittest.mock import patch, MagicMock
+        from assessments.tasks import process_test_attempt
+        from assessments.models import SkillScore
+        from badges.models import Badge
+
+        coding_test = SkillTest.objects.create(
+            category=self.category,
+            title="Python Reverse Test",
+            difficulty="medium",
+            duration_minutes=30,
+            test_type="coding",
+            test_cases=[
+                {"input": "hello", "expected_output": "olleh"},
+                {"input": "SkillProof", "expected_output": "foorPllikS"},
+            ],
+        )
+        coding_attempt = TestAttempt.objects.create(
+            user=self.user,
+            test=coding_test,
+            status="processing",
+            code_submission="def reverse_string(s):\n    return s[::-1]"
+        )
+
+        mock_resp = MagicMock(status_code=200)
+        mock_resp.json.return_value = {
+            "run": {
+                "stdout": '__SP_JSON__[{"passed": true, "actual": "olleh", "expected": "olleh"}, {"passed": true, "actual": "foorPllikS", "expected": "foorPllikS"}]',
+                "stderr": "",
+            }
+        }
+
+        with patch("assessments.runner.requests.post", return_value=mock_resp):
+            process_test_attempt(coding_attempt.id)
+
+        coding_attempt.refresh_from_db()
+        self.assertEqual(coding_attempt.status, "completed")
+        score = SkillScore.objects.get(attempt=coding_attempt)
+        self.assertEqual(score.sub_scores.get("tests_passed"), 2)
+        self.assertEqual(score.sub_scores.get("tests_total"), 2)
+        badge = Badge.objects.get(user=self.user, skill_category=self.category)
+        self.assertTrue(badge.is_signature_valid())
+
     def test_interim_guard_coding_attempt_fails_with_runner_unavailable(self):
         from assessments.tasks import process_test_attempt
         from assessments.models import SkillScore

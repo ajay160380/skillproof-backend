@@ -184,16 +184,93 @@ def process_test_attempt(attempt_id: int):
                 logger.error(f"Error in update_job_applications hook: {hook_err}")
 
         elif attempt.test.test_type == 'coding':
-            # INTERIM GUARD: Until a verified sandbox CodeRunner is configured,
-            # coding attempts must NOT fake pass rates. Mark attempt failed with runner_unavailable.
-            attempt.status = 'failed'
-            attempt.failure_reason = 'runner_unavailable'
-            attempt.save(update_fields=['status', 'failure_reason'])
-            logger.warning(
-                f"Coding attempt {attempt_id} marked as failed (runner_unavailable). "
-                "No fake pass rates, scores, or badges were issued."
+            from assessments.runner import PistonRunner, RunnerUnavailableError, detect_language
+            from assessments.scoring import score_coding_test
+
+            code_submission = attempt.code_submission or ''
+            test_cases = attempt.test.test_cases or []
+            language = detect_language(
+                attempt.test.category.name if attempt.test.category else '',
+                attempt.test.title or ''
             )
-            return
+
+            try:
+                runner = PistonRunner()
+                run_result = runner.run_tests(code_submission, test_cases, language=language)
+            except RunnerUnavailableError as runner_err:
+                attempt.status = 'failed'
+                attempt.failure_reason = 'runner_unavailable'
+                attempt.save(update_fields=['status', 'failure_reason'])
+                logger.warning(f"Coding attempt {attempt_id} failed (runner_unavailable): {runner_err}")
+                return
+
+            result = score_coding_test(
+                code=code_submission,
+                test_pass_rate=run_result.pass_rate,
+                pylint_score=7.5,
+                keystroke_log=keystroke_log,
+            )
+
+            score_val = result.get('overall_score', 0)
+            final_cheating_flags = result.get("cheating_flags", {}) or {}
+            final_cheating_flags.update(frontend_cheating_flags)
+
+            with transaction.atomic():
+                score = SkillScore.objects.create(
+                    attempt=attempt,
+                    overall_score=score_val,
+                    sub_scores={
+                        "correctness": result.get("correctness", round(run_result.pass_rate * 100)),
+                        "code_quality": result.get("code_quality", 0),
+                        "debugging": result.get("debugging", 0),
+                        "tests_passed": run_result.passed,
+                        "tests_total": run_result.total,
+                    },
+                    ai_feedback_text=result.get("feedback", ""),
+                    cheating_flags=final_cheating_flags,
+                    scoring_method=result.get("scoring_method", "ai")
+                )
+
+                attempt.status = 'completed'
+                attempt.completed_at = timezone.now()
+                attempt.save(update_fields=['status', 'completed_at'])
+
+                # Create or upgrade Badge if passing (score >= 60)
+                if score_val >= 60 and attempt.test.category:
+                    badge_level = 'bronze'
+                    if score_val >= 90:
+                        badge_level = 'platinum'
+                    elif score_val >= 80:
+                        badge_level = 'gold'
+                    elif score_val >= 70:
+                        badge_level = 'silver'
+
+                    existing_badge = Badge.objects.filter(
+                        user=attempt.user,
+                        skill_category=attempt.test.category
+                    ).first()
+
+                    if existing_badge:
+                        existing_score = existing_badge.score.overall_score if existing_badge.score else 0
+                        if score_val > existing_score:
+                            existing_badge.score = score
+                            existing_badge.badge_level = badge_level
+                            existing_badge.issued_at = timezone.now()
+                            existing_badge.signature = None
+                            existing_badge.save()
+                    else:
+                        Badge.objects.create(
+                            user=attempt.user,
+                            skill_category=attempt.test.category,
+                            score=score,
+                            badge_level=badge_level
+                        )
+
+            try:
+                from jobs.services import update_job_applications
+                update_job_applications(attempt.user.id)
+            except Exception as hook_err:
+                logger.error(f"Error in update_job_applications hook: {hook_err}")
 
     except Exception as e:
         logger.error(f"Error processing attempt {attempt_id}: {e}", exc_info=True)
