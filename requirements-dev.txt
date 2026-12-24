@@ -1,0 +1,7 @@
+# Development & lint dependencies
+-r requirements.txt
+ruff>=0.8.0
+pylint>=3.3.0
+isort>=6.0.0
+pytest>=8.3.0
+pytest-django>=4.9.0

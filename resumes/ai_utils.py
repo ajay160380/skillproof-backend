@@ -1,7 +1,9 @@
 import json
+import logging
 import re
-from groq import Groq
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 def extract_text_from_file(file_path: str) -> str:
     ext = file_path.lower().split('.')[-1]
@@ -14,7 +16,7 @@ def extract_text_from_file(file_path: str) -> str:
                 text += page.extract_text() + "\n"
             return text
         except Exception as e:
-            print(f"Error reading PDF: {e}")
+            logger.exception("Error reading PDF: %s", e)
             return ""
     elif ext == 'docx':
         try:
@@ -23,7 +25,7 @@ def extract_text_from_file(file_path: str) -> str:
             text = "\n".join([paragraph.text for paragraph in doc.paragraphs])
             return text
         except Exception as e:
-            print(f"Error reading DOCX: {e}")
+            logger.exception("Error reading DOCX: %s", e)
             return ""
     return ""
 
@@ -76,6 +78,6 @@ def extract_skills_via_ai(text: str) -> list:
                     clean.append(val)
             return clean
     except Exception as e:
-        print(f"Groq skill extraction failed: {e}")
+        logger.warning("Groq skill extraction failed: %s", e)
 
     return extract_skills_via_keywords(text)

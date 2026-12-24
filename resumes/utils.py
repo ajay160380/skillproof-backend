@@ -1,7 +1,10 @@
+import logging
 import re
 import cloudinary
 import cloudinary.utils
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 def get_resume_download_url(file_url_or_obj):
     if not file_url_or_obj:
@@ -34,7 +37,7 @@ def get_resume_download_url(file_url_or_obj):
             try:
                 return cloudinary.utils.private_download_url(public_id, '', resource_type='raw', type='upload')
             except Exception as e:
-                print(f"Error generating private raw download URL: {e}")
+                logger.exception("Error generating private raw download URL: %s", e)
                 
         # Image files: e.g. /image/upload/v1234/media/resumes/resume.pdf
         img_match = re.search(r'/image/upload/(?:v\d+/)?(.*?)(?:\.pdf)?$', url)
@@ -43,6 +46,6 @@ def get_resume_download_url(file_url_or_obj):
             try:
                 return cloudinary.utils.private_download_url(public_id, 'pdf', resource_type='image', type='upload')
             except Exception as e:
-                print(f"Error generating private image download URL: {e}")
+                logger.exception("Error generating private image download URL: %s", e)
                 
     return url

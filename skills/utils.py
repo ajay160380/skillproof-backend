@@ -1,6 +1,8 @@
+import logging
 from typing import List
 from .models import SkillCategory, SkillTest
-import re
+
+logger = logging.getLogger(__name__)
 
 def match_skills_to_tests(extracted_skills: List[str]) -> List[SkillTest]:
     """
@@ -75,7 +77,7 @@ def match_skills_to_tests(extracted_skills: List[str]) -> List[SkillTest]:
                     matched_tests.append(new_test)
                     seen_test_ids.add(new_test.id)
             except Exception as e:
-                print(f"Failed to generate test for {skill}: {e}")
+                logger.warning("Failed to generate test for %s: %s", skill, e)
 
     # Always include baseline communication tests for every user
     comm_tests = SkillTest.objects.filter(test_type='communication', is_active=True)
