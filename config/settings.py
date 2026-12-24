@@ -220,11 +220,13 @@ CELERY_BROKER_URL = env('CELERY_BROKER_URL', default='redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND', default='redis://localhost:6379/0')
 
 if CELERY_BROKER_URL.startswith('rediss://'):
+    _ssl_req_name = env('CELERY_SSL_CERT_REQS', default='CERT_REQUIRED')
+    _ssl_req = getattr(ssl, _ssl_req_name, ssl.CERT_REQUIRED)
     CELERY_BROKER_USE_SSL = {
-        'ssl_cert_reqs': ssl.CERT_NONE
+        'ssl_cert_reqs': _ssl_req
     }
     CELERY_REDIS_BACKEND_USE_SSL = {
-        'ssl_cert_reqs': ssl.CERT_NONE
+        'ssl_cert_reqs': _ssl_req
     }
 
 CELERY_ACCEPT_CONTENT = ['json']
@@ -244,6 +246,6 @@ GOOGLE_OAUTH_CLIENT_SECRET = env('GOOGLE_OAUTH_CLIENT_SECRET', default='')
 GITHUB_OAUTH_CLIENT_ID = env('GITHUB_OAUTH_CLIENT_ID', default='')
 GITHUB_OAUTH_CLIENT_SECRET = env('GITHUB_OAUTH_CLIENT_SECRET', default='')
 
-# Code Execution Sandbox Runner (Piston / compatible HTTP API)
+# Code Execution Sandbox Runner (Wandbox free fallback is used automatically when no custom runner is set)
 RUNNER_URL = env('RUNNER_URL', default='https://emkc.org/api/v2/piston/execute')
 RUNNER_API_KEY = env('RUNNER_API_KEY', default='')

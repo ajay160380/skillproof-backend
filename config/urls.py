@@ -1,9 +1,17 @@
 from django.contrib import admin
+from django.db import connection
 from django.urls import path, include
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
+
 
 def health_check(request):
-    return HttpResponse("OK", status=200)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        return JsonResponse({"status": "ok", "database": "ok"}, status=200)
+    except Exception:
+        return JsonResponse({"status": "error", "database": "unavailable"}, status=503)
 
 def root_view(request):
     html_content = """<!DOCTYPE html>

@@ -122,7 +122,7 @@ class CompanyRequirementView(APIView):
 
 class PublicCompanyRequirementView(generics.RetrieveAPIView):
     serializer_class = CompanyRequirementSerializer
-    permission_classes = []
+    permission_classes = [AllowAny]
     
     def get_object(self):
         recruiter_id = self.kwargs.get('recruiter_id')
