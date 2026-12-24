@@ -324,3 +324,48 @@ class AdminUserManagementViewSet(viewsets.ModelViewSet):
         user.save()
         log_audit(request.user, 'Changed User Role', 'User', user.id, {'old_role': old_role, 'new_role': new_role})
         return Response({'status': 'success', 'role': user.role})
+
+    @action(detail=True, methods=['post'], url_path='ban')
+    def ban_user(self, request, pk=None):
+        is_admin = request.user.is_superuser or getattr(request.user, 'role', None) in ['admin', 'superadmin']
+        if not is_admin:
+            return Response({'error': 'Access Denied: Only administrators can ban accounts.'}, status=status.HTTP_403_FORBIDDEN)
+
+        user = self.get_object()
+        if user.id == request.user.id:
+            return Response({'error': 'You cannot ban your own account.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        is_superadmin = request.user.is_superuser or getattr(request.user, 'role', None) == 'superadmin'
+        if getattr(user, 'role', None) == 'superadmin' and not is_superadmin:
+            return Response({'error': 'Only a superadmin can ban another superadmin.'}, status=status.HTTP_403_FORBIDDEN)
+
+        reason = (request.data.get('reason') or 'Violation of SkillProof integrity policy.').strip()[:500]
+        user.is_banned = True
+        user.is_active = False
+        user.ban_reason = reason
+        user.banned_at = timezone.now()
+        user.save(update_fields=['is_banned', 'is_active', 'ban_reason', 'banned_at'])
+
+        log_audit(request.user, 'Banned User Account', 'User', user.id, {'reason': reason})
+        return Response({
+            'status': 'banned',
+            'is_banned': True,
+            'ban_reason': reason,
+            'banned_at': user.banned_at,
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], url_path='unban')
+    def unban_user(self, request, pk=None):
+        is_admin = request.user.is_superuser or getattr(request.user, 'role', None) in ['admin', 'superadmin']
+        if not is_admin:
+            return Response({'error': 'Access Denied: Only administrators can unban accounts.'}, status=status.HTTP_403_FORBIDDEN)
+
+        user = self.get_object()
+        user.is_banned = False
+        user.is_active = True
+        user.ban_reason = ''
+        user.banned_at = None
+        user.save(update_fields=['is_banned', 'is_active', 'ban_reason', 'banned_at'])
+
+        log_audit(request.user, 'Unbanned User Account', 'User', user.id, {})
+        return Response({'status': 'active', 'is_banned': False}, status=status.HTTP_200_OK)

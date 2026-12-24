@@ -23,6 +23,9 @@ class User(AbstractUser):
     linkedin_url = models.URLField(max_length=500, blank=True, null=True)
     website_url = models.URLField(max_length=500, blank=True, null=True)
     is_verified = models.BooleanField(default=False)
+    is_banned = models.BooleanField(default=False)
+    ban_reason = models.CharField(max_length=500, blank=True, default='')
+    banned_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     
     email = models.EmailField(unique=True)

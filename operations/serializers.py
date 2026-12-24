@@ -107,10 +107,11 @@ class AdminUserManagementSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'email', 'full_name', 'role', 'headline',
             'location', 'company_name', 'avatar_url', 'is_verified',
+            'is_banned', 'ban_reason', 'banned_at',
             'is_active', 'is_staff', 'is_superuser', 'created_at',
             'org_memberships', 'assigned_tasks_count'
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = ['id', 'created_at', 'is_banned', 'ban_reason', 'banned_at']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

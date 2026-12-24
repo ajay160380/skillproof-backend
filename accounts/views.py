@@ -23,6 +23,64 @@ class LoginView(TokenObtainPairView):
     permission_classes = (AllowAny,)
     throttle_scope = 'login'
 
+    def post(self, request, *args, **kwargs):
+        email = (request.data.get('email') or '').strip().lower()
+        if email:
+            banned_user = User.objects.filter(email__iexact=email, is_banned=True).first()
+            if banned_user:
+                reason = banned_user.ban_reason or 'Violation of SkillProof integrity policy.'
+                return Response(
+                    {'error': f'Account permanently suspended: {reason}'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        return super().post(request, *args, **kwargs)
+
+
+class NotificationsSummaryView(APIView):
+    """Returns real-time notification counts and recent events for the authenticated user."""
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        user = request.user
+        unread_messages = 0
+        pending_invites = 0
+        recent_badges = []
+
+        try:
+            from messaging.models import Message
+            unread_messages = Message.objects.filter(
+                conversation__participants=user,
+                is_read=False,
+            ).exclude(sender=user).count()
+        except Exception:
+            pass
+
+        try:
+            from jobs.models import DirectInvite
+            pending_invites = DirectInvite.objects.filter(
+                candidate=user, status='pending'
+            ).count()
+        except Exception:
+            pass
+
+        try:
+            from badges.models import Badge
+            recent_badges = list(
+                Badge.objects.filter(user=user)
+                .select_related('skill_category')
+                .order_by('-issued_at')[:5]
+                .values('verification_id', 'badge_level', 'issued_at', 'skill_category__name')
+            )
+        except Exception:
+            pass
+
+        return Response({
+            'unread_messages': unread_messages,
+            'pending_invites': pending_invites,
+            'total_unread': unread_messages + pending_invites,
+            'recent_badges': recent_badges,
+        }, status=status.HTTP_200_OK)
+
 class LogoutView(APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -138,6 +196,9 @@ class BaseOAuthCallbackView(APIView):
         normalized_email = profile['email'].strip().lower()
         existing_user = User.objects.filter(email__iexact=normalized_email).first()
         if existing_user:
+            if existing_user.is_banned:
+                reason = existing_user.ban_reason or 'Violation of SkillProof integrity policy.'
+                return Response({'error': f'Account permanently suspended: {reason}'}, status=status.HTTP_403_FORBIDDEN)
             if not existing_user.is_active:
                 return Response({'error': 'This account has been deactivated.'}, status=status.HTTP_403_FORBIDDEN)
             if profile.get('github_url') and not existing_user.github_url:

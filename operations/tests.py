@@ -73,3 +73,46 @@ class OperationsAuthorizationTests(TestCase):
         self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
         self.task.refresh_from_db()
         self.assertEqual(self.task.status, "audited")
+
+    def test_admin_ban_unban_blocks_login(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # Cannot ban self
+        res_self = self.client.post(f"/api/operations/users/{self.admin.id}/ban/", {"reason": "test"})
+        self.assertEqual(res_self.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Ban candidate
+        res_ban = self.client.post(
+            f"/api/operations/users/{self.candidate.id}/ban/",
+            {"reason": "Multiple faces detected during test"},
+        )
+        self.assertEqual(res_ban.status_code, status.HTTP_200_OK)
+        self.candidate.refresh_from_db()
+        self.assertTrue(self.candidate.is_banned)
+        self.assertFalse(self.candidate.is_active)
+
+        # Login must now be rejected with 403
+        anon = APIClient()
+        res_login = anon.post(
+            "/api/auth/login/",
+            {"email": self.candidate.email, "password": "Password123!"},
+            format="json",
+        )
+        self.assertEqual(res_login.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("Multiple faces detected", res_login.data.get("error", ""))
+
+        # Unban restores access
+        res_unban = self.client.post(f"/api/operations/users/{self.candidate.id}/unban/")
+        self.assertEqual(res_unban.status_code, status.HTTP_200_OK)
+        self.candidate.refresh_from_db()
+        self.assertFalse(self.candidate.is_banned)
+        self.assertTrue(self.candidate.is_active)
+
+    def test_notifications_summary_endpoint(self):
+        self.client.force_authenticate(user=self.candidate)
+        res = self.client.get("/api/auth/notifications/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn("unread_messages", res.data)
+        self.assertIn("pending_invites", res.data)
+        self.assertIn("total_unread", res.data)
+        self.assertIn("recent_badges", res.data)
