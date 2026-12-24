@@ -26,7 +26,9 @@ class BaseUserSectionViewSet(viewsets.ModelViewSet):
         queryset = self.model_cls.objects.all()
         user_id = self.request.query_params.get('user_id')
         if user_id is not None:
-            queryset = queryset.filter(user_id=user_id)
+            if not str(user_id).isdigit():
+                return queryset.none()
+            queryset = queryset.filter(user_id=int(user_id))
         return queryset
 
     def perform_create(self, serializer):

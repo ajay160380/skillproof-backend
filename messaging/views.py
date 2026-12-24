@@ -102,11 +102,14 @@ class SendMessageView(APIView):
         content = request.data.get('content')
         if not content or not str(content).strip():
             return Response({'error': 'Content cannot be empty'}, status=status.HTTP_400_BAD_REQUEST)
+        content_clean = str(content).strip()
+        if len(content_clean) > 2000:
+            return Response({'error': 'Message cannot exceed 2000 characters'}, status=status.HTTP_400_BAD_REQUEST)
 
         message = Message.objects.create(
             conversation=conversation,
             sender=request.user,
-            content=content.strip()
+            content=content_clean
         )
         
         # Update conversation's last_message_at

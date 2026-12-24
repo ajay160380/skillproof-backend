@@ -50,10 +50,11 @@ class NotificationsSummaryView(APIView):
             from messaging.models import Message
             unread_messages = Message.objects.filter(
                 conversation__participants=user,
-                is_read=False,
+                read_at__isnull=True,
             ).exclude(sender=user).count()
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Error counting unread messages: %s", exc)
 
         try:
             from jobs.models import DirectInvite

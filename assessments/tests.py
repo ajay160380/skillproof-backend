@@ -482,6 +482,53 @@ class AssessmentSecurityTests(TestCase):
         # Attempt must still be in_progress after Run Code
         self.assertEqual(TestAttempt.objects.get(id=attempt_id).status, "in_progress")
 
+    def test_hidden_test_cases_redacted_in_attempt_detail(self):
+        coding_test = SkillTest.objects.create(
+            category=self.category,
+            title="Hidden Case Test",
+            difficulty="hard",
+            duration_minutes=30,
+            test_type="coding",
+            test_cases=[
+                {"input": "1", "expected_output": "2", "hidden": False},
+                {"input": "99", "expected_output": "SECRET", "hidden": True},
+            ],
+        )
+        attempt = TestAttempt.objects.create(
+            user=self.user,
+            test=coding_test,
+            status="in_progress",
+            assigned_question={
+                "id": "q_secret",
+                "title": "Secret Test",
+                "test_cases": [
+                    {"input": "a", "expected_output": "b"},
+                    {"input": "x", "expected_output": "HIDDEN_ANS", "hidden": True},
+                ],
+            },
+        )
+        res = self.client.get(f"/api/assessments/{attempt.id}/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data["test"]["test_cases"]), 1)
+        self.assertEqual(len(res.data["assigned_question"]["test_cases"]), 1)
+
+    def test_submit_rejects_invalid_payload_and_portfolio_handles_bad_user_id(self):
+        # Oversized code_submission (>50000 chars) must return 400, NOT silently proceed
+        res = self.client.post(
+            f"/api/assessments/{self.attempt.id}/submit/",
+            {"code_submission": "a" * 50001},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.attempt.refresh_from_db()
+        self.assertEqual(self.attempt.status, "in_progress")
+
+        # Non-numeric portfolio user_id must return empty 200 list, NOT 500
+        res_port = self.client.get("/api/portfolio/projects/?user_id=abc")
+        self.assertEqual(res_port.status_code, status.HTTP_200_OK)
+        results = res_port.data.get("results", res_port.data)
+        self.assertEqual(results, [])
+
 
 class BadgeMigrationTests(TransactionTestCase):
     def test_migration_deduplication_and_backfill_logic(self):

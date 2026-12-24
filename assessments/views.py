@@ -186,17 +186,13 @@ class SubmitAttemptView(APIView):
     MAX_AUDIO_SIZE = 10 * 1024 * 1024  # 10 MB
 
     def post(self, request, pk):
-        attempt = get_object_or_404(TestAttempt, pk=pk, user=request.user)
-        
-        if attempt.status != 'in_progress':
-            return Response({"error": "Only in_progress attempts can be submitted."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Handle audio file upload for communication tests via default_storage
+        from django.db import transaction
+
+        # Handle audio file validation before locking the attempt row
         audio_file = request.FILES.get('audio_file')
         if audio_file:
             import os
             import uuid
-            from django.core.files.storage import default_storage
             from .storage import get_audio_storage
 
             ext = os.path.splitext(audio_file.name)[1].lower()
@@ -218,40 +214,60 @@ class SubmitAttemptView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            storage_key = f"recordings/attempt_{attempt.id}_{uuid.uuid4().hex[:8]}{ext}"
-            saved_key = get_audio_storage().save(storage_key, audio_file)
-            attempt.recording_url = saved_key
-
-        # Handle other fields from JSON payload (recording_url is NEVER user-writable)
+        # Strictly validate payload — NEVER silently drop invalid fields
         serializer = SubmitAttemptSerializer(data=request.data)
-        if serializer.is_valid():
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        # Atomic row lock prevents double-submit race conditions
+        with transaction.atomic():
+            attempt = get_object_or_404(
+                TestAttempt.objects.select_for_update(),
+                pk=pk,
+                user=request.user,
+            )
+            if attempt.status != 'in_progress':
+                return Response(
+                    {"error": "Only in_progress attempts can be submitted."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if audio_file:
+                storage_key = f"recordings/attempt_{attempt.id}_{uuid.uuid4().hex[:8]}{ext}"
+                saved_key = get_audio_storage().save(storage_key, audio_file)
+                attempt.recording_url = saved_key
+
             attempt.code_submission = serializer.validated_data.get('code_submission', attempt.code_submission)
             attempt.project_url = serializer.validated_data.get('project_url', attempt.project_url)
-            
-            keystrokes = serializer.validated_data.get('keystroke_log', attempt.keystroke_log) or {}
-            if isinstance(keystrokes, dict):
-                cheating_flags = serializer.validated_data.get('cheating_flags')
-                if not cheating_flags and 'cheating_flags' in request.data:
-                    try:
-                        cheating_flags = json.loads(request.data['cheating_flags'])
-                    except (json.JSONDecodeError, ValueError, TypeError):
-                        pass
-                if cheating_flags:
-                    keystrokes['frontend_cheating_flags'] = cheating_flags
-            
-            attempt.keystroke_log = keystrokes
-        
-        attempt.status = 'processing'
-        attempt.completed_at = timezone.now()
-        attempt.save()
 
-        # Dispatch Celery task
+            keystrokes = serializer.validated_data.get('keystroke_log', attempt.keystroke_log) or {}
+            if not isinstance(keystrokes, dict):
+                return Response(
+                    {"error": "keystroke_log must be a JSON object."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            cheating_flags = serializer.validated_data.get('cheating_flags')
+            if not cheating_flags and 'cheating_flags' in request.data:
+                try:
+                    cheating_flags = json.loads(request.data['cheating_flags'])
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    pass
+            if cheating_flags:
+                keystrokes['frontend_cheating_flags'] = cheating_flags
+
+            attempt.keystroke_log = keystrokes
+            attempt.status = 'processing'
+            attempt.completed_at = timezone.now()
+            attempt.save()
+
+        # Dispatch Celery task outside transaction lock
         process_test_attempt.delay(attempt.id)
 
         return Response({
-            "message": "Attempt submitted successfully and is processing.", 
+            "message": "Attempt submitted successfully and is processing.",
             "status": "processing",
-            "attempt_id": attempt.id
+            "attempt_id": attempt.id,
         }, status=status.HTTP_200_OK)
 
 class StatusCheckView(APIView):
