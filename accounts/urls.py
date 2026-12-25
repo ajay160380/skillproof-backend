@@ -12,6 +12,7 @@ from .views import (
     GitHubOAuthView,
     CompleteOAuthOnboardingView,
     NotificationsSummaryView,
+    ContactInquiryView,
 )
 
 # URLs for user accounts (registration, login, profile management)
@@ -21,6 +22,7 @@ urlpatterns = [
     path('logout/', LogoutView.as_view(), name='logout'),
     path('refresh/', TokenRefreshView.as_view(), name='refresh'),
     path('notifications/', NotificationsSummaryView.as_view(), name='notifications_summary'),
+    path('contact/', ContactInquiryView.as_view(), name='contact_inquiry'),
     path('oauth/config/', OAuthConfigView.as_view(), name='oauth_config'),
     path('oauth/google/', GoogleOAuthView.as_view(), name='oauth_google'),
     path('oauth/github/', GitHubOAuthView.as_view(), name='oauth_github'),

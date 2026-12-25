@@ -307,3 +307,67 @@ class CompleteOAuthOnboardingView(APIView):
             'access': str(refresh.access_token),
             'created': True,
         }, status=status.HTTP_201_CREATED)
+
+
+class ContactInquiryView(APIView):
+    """
+    Accepts contact form submissions directly inside the app (no mailto: popup).
+    Stores every inquiry in the database and automatically sends an email when SMTP is configured.
+    """
+    permission_classes = [AllowAny]
+    throttle_scope = 'register'
+
+    def post(self, request):
+        import logging
+        from django.core.validators import validate_email
+        from django.core.exceptions import ValidationError
+        from django.core.mail import send_mail
+        from .models import ContactInquiry
+
+        logger = logging.getLogger(__name__)
+        name = (request.data.get('name') or '').strip()[:150]
+        email = (request.data.get('email') or '').strip().lower()
+        subject = (request.data.get('subject') or 'SkillProof Contact').strip()[:200]
+        message = (request.data.get('message') or '').strip()[:3000]
+
+        if not name or not email or not message:
+            return Response(
+                {'error': 'Please fill in your name, email, and message.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_email(email)
+        except ValidationError:
+            return Response({'error': 'Please enter a valid email address.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        inquiry = ContactInquiry.objects.create(
+            name=name,
+            email=email,
+            subject=subject or 'SkillProof Contact',
+            message=message,
+        )
+
+        email_sent = False
+        receiver = getattr(settings, 'CONTACT_RECEIVER_EMAIL', '') or 'ajaykumar160380@gmail.com'
+        if getattr(settings, 'EMAIL_HOST', ''):
+            try:
+                send_mail(
+                    subject=f"[SkillProof Contact] {inquiry.subject}",
+                    message=f"From: {inquiry.name} <{inquiry.email}>\n\n{inquiry.message}",
+                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', receiver),
+                    recipient_list=[receiver],
+                    fail_silently=False,
+                )
+                email_sent = True
+                inquiry.email_sent = True
+                inquiry.save(update_fields=['email_sent'])
+            except Exception as exc:
+                logger.warning("Contact inquiry %s saved, email delivery failed: %s", inquiry.id, exc)
+
+        return Response({
+            'status': 'ok',
+            'id': inquiry.id,
+            'email_sent': email_sent,
+            'message': 'Thank you! Your message has been received. We will reply shortly.',
+        }, status=status.HTTP_201_CREATED)
