@@ -350,14 +350,12 @@ class ContactInquiryView(APIView):
 
         email_sent = False
         receiver = getattr(settings, 'CONTACT_RECEIVER_EMAIL', '') or 'ajaykumar160380@gmail.com'
-        if getattr(settings, 'EMAIL_HOST', ''):
+        if getattr(settings, 'EMAIL_HOST', '') or (getattr(settings, 'EMAIL_HOST_PASSWORD', '') or '').startswith('re_'):
             try:
-                send_mail(
+                _send_transactional_email(
                     subject=f"[SkillProof Contact] {inquiry.subject}",
                     message=f"From: {inquiry.name} <{inquiry.email}>\n\n{inquiry.message}",
-                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', receiver),
                     recipient_list=[receiver],
-                    fail_silently=False,
                 )
                 email_sent = True
                 inquiry.email_sent = True
@@ -371,6 +369,48 @@ class ContactInquiryView(APIView):
             'email_sent': email_sent,
             'message': 'Thank you! Your message has been received. We will reply shortly.',
         }, status=status.HTTP_201_CREATED)
+
+
+def _send_transactional_email(subject, message, recipient_list):
+    """Send email via Resend HTTPS API (port 443, never blocked on Render) or fallback to SMTP."""
+    import requests
+    from django.core.mail import send_mail
+
+    email_host = getattr(settings, 'EMAIL_HOST', '') or ''
+    email_user = getattr(settings, 'EMAIL_HOST_USER', '') or ''
+    email_pass = getattr(settings, 'EMAIL_HOST_PASSWORD', '') or ''
+    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', email_user or 'SkillProof <noreply@skillproof.me>')
+
+    # Prefer Resend HTTPS API whenever a Resend API key is configured
+    if email_pass.startswith('re_') or email_host == 'smtp.resend.com':
+        if not email_pass:
+            raise RuntimeError('Resend API key (EMAIL_HOST_PASSWORD) is missing.')
+        resp = requests.post(
+            'https://api.resend.com/emails',
+            headers={
+                'Authorization': f'Bearer {email_pass}',
+                'Content-Type': 'application/json',
+            },
+            json={
+                'from': from_email,
+                'to': recipient_list,
+                'subject': subject,
+                'text': message,
+            },
+            timeout=10,
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f'Resend API HTTP {resp.status_code}: {resp.text[:300]}')
+        return True
+
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=from_email,
+        recipient_list=recipient_list,
+        fail_silently=False,
+    )
+    return True
 
 
 def _hash_delete_otp(user_id, otp):
@@ -392,7 +432,6 @@ class RequestDeleteAccountOTPView(APIView):
         import logging
         import secrets
         from django.core.cache import cache
-        from django.core.mail import send_mail
 
         logger = logging.getLogger(__name__)
         user = request.user
@@ -411,11 +450,13 @@ class RequestDeleteAccountOTPView(APIView):
         cache.set(attempts_key, 0, timeout=self.OTP_TTL_SECONDS)
         cache.set(cooldown_key, True, timeout=self.RESEND_COOLDOWN_SECONDS)
 
-        email_host = getattr(settings, 'EMAIL_HOST', '')
-        email_user = getattr(settings, 'EMAIL_HOST_USER', '')
-        if email_host and email_user:
+        email_host = getattr(settings, 'EMAIL_HOST', '') or ''
+        email_user = getattr(settings, 'EMAIL_HOST_USER', '') or ''
+        email_pass = getattr(settings, 'EMAIL_HOST_PASSWORD', '') or ''
+        has_resend_key = email_pass.startswith('re_')
+        if (email_host and email_user) or has_resend_key:
             try:
-                send_mail(
+                _send_transactional_email(
                     subject='SkillProof — Account Deletion Verification Code',
                     message=(
                         f"Hi {user.full_name or user.username},\n\n"
@@ -425,15 +466,13 @@ class RequestDeleteAccountOTPView(APIView):
                         f"If you did not request this, please ignore this email and keep your account secure.\n\n"
                         f"— SkillProof"
                     ),
-                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', email_user),
                     recipient_list=[user.email],
-                    fail_silently=False,
                 )
             except Exception as exc:
                 logger.exception("Failed to send delete-account OTP to user_id=%s: %s", user.id, exc)
                 cache.delete(cooldown_key)
                 return Response(
-                    {'error': 'Could not send OTP email. Please check SMTP email settings and try again.'},
+                    {'error': 'Could not send OTP email. Please check email configuration and try again.'},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
 
