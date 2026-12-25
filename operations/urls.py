@@ -1,7 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    dashboard_stats_view, OrganizationViewSet, DepartmentViewSet,
+    dashboard_stats_view, contact_inquiries_view, OrganizationViewSet, DepartmentViewSet,
     OperationTaskViewSet, OrganizationMemberViewSet, AdminUserManagementViewSet
 )
 
@@ -14,5 +14,6 @@ router.register(r'users', AdminUserManagementViewSet, basename='operation-users'
 
 urlpatterns = [
     path('dashboard/', dashboard_stats_view, name='operations-dashboard'),
+    path('inquiries/', contact_inquiries_view, name='operations-inquiries'),
     path('', include(router.urls)),
 ]

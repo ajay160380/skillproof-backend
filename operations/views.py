@@ -369,3 +369,25 @@ class AdminUserManagementViewSet(viewsets.ModelViewSet):
 
         log_audit(request.user, 'Unbanned User Account', 'User', user.id, {})
         return Response({'status': 'active', 'is_banned': False}, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([IsOperationsStaffOrAdmin])
+def contact_inquiries_view(request):
+    """Returns submitted contact form inquiries for admins & staff."""
+    from accounts.models import ContactInquiry
+
+    inquiries = ContactInquiry.objects.all().order_by('-created_at')[:100]
+    data = [
+        {
+            'id': item.id,
+            'name': item.name,
+            'email': item.email,
+            'subject': item.subject,
+            'message': item.message,
+            'email_sent': item.email_sent,
+            'created_at': item.created_at,
+        }
+        for item in inquiries
+    ]
+    return Response(data, status=status.HTTP_200_OK)
