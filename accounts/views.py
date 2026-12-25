@@ -373,12 +373,106 @@ class ContactInquiryView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
-class DeleteAccountView(APIView):
-    """Permanently delete the authenticated user's account and associated data."""
+def _hash_delete_otp(user_id, otp):
+    import hashlib
+    import hmac
+    secret = str(settings.SECRET_KEY).encode('utf-8')
+    msg = f"delete-account:{user_id}:{otp}".encode('utf-8')
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+class RequestDeleteAccountOTPView(APIView):
+    """Send a 6-digit OTP to the authenticated user's email to confirm account deletion."""
     permission_classes = [IsAuthenticated]
 
-    def _perform_delete(self, request):
+    OTP_TTL_SECONDS = 600
+    RESEND_COOLDOWN_SECONDS = 60
+
+    def post(self, request):
         import logging
+        import secrets
+        from django.core.cache import cache
+        from django.core.mail import send_mail
+
+        logger = logging.getLogger(__name__)
+        user = request.user
+        cooldown_key = f"del_otp_cd:{user.id}"
+        otp_key = f"del_otp:{user.id}"
+        attempts_key = f"del_otp_att:{user.id}"
+
+        if cache.get(cooldown_key):
+            return Response(
+                {'error': 'Please wait 60 seconds before requesting another OTP.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        cache.set(otp_key, _hash_delete_otp(user.id, otp), timeout=self.OTP_TTL_SECONDS)
+        cache.set(attempts_key, 0, timeout=self.OTP_TTL_SECONDS)
+        cache.set(cooldown_key, True, timeout=self.RESEND_COOLDOWN_SECONDS)
+
+        email_host = getattr(settings, 'EMAIL_HOST', '')
+        email_user = getattr(settings, 'EMAIL_HOST_USER', '')
+        if email_host and email_user:
+            try:
+                send_mail(
+                    subject='SkillProof — Account Deletion Verification Code',
+                    message=(
+                        f"Hi {user.full_name or user.username},\n\n"
+                        f"Your one-time verification code (OTP) to permanently delete your SkillProof account is:\n\n"
+                        f"    {otp}\n\n"
+                        f"This code expires in 10 minutes.\n"
+                        f"If you did not request this, please ignore this email and keep your account secure.\n\n"
+                        f"— SkillProof"
+                    ),
+                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', email_user),
+                    recipient_list=[user.email],
+                    fail_silently=False,
+                )
+            except Exception as exc:
+                logger.exception("Failed to send delete-account OTP to user_id=%s: %s", user.id, exc)
+                cache.delete(cooldown_key)
+                return Response(
+                    {'error': 'Could not send OTP email. Please check SMTP email settings and try again.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+            return Response({
+                'status': 'sent',
+                'email_configured': True,
+                'message': f'A 6-digit OTP has been sent to {user.email}.',
+                'expires_in': self.OTP_TTL_SECONDS,
+            }, status=status.HTTP_200_OK)
+
+        # SMTP not configured yet
+        if getattr(settings, 'DEBUG', False):
+            logger.warning("EMAIL_HOST not configured — local dev delete-account OTP for user_id=%s: %s", user.id, otp)
+            return Response({
+                'status': 'dev_mode',
+                'email_configured': False,
+                'message': 'SMTP email is not linked yet. Using local dev mode OTP.',
+                'debug_otp': otp,
+                'expires_in': self.OTP_TTL_SECONDS,
+            }, status=status.HTTP_200_OK)
+
+        cache.delete(otp_key)
+        cache.delete(cooldown_key)
+        return Response(
+            {'error': 'Email service is not configured on the server. Please contact support.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+
+class DeleteAccountView(APIView):
+    """Permanently delete the authenticated user's account after OTP + DELETE confirmation."""
+    permission_classes = [IsAuthenticated]
+
+    MAX_OTP_ATTEMPTS = 5
+
+    def _perform_delete(self, request):
+        import hmac
+        import logging
+        from django.core.cache import cache
         from django.db import transaction
 
         logger = logging.getLogger(__name__)
@@ -392,26 +486,47 @@ class DeleteAccountView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if user.has_usable_password():
-            password = data.get('password') or ''
-            if not password or not user.check_password(password):
-                return Response(
-                    {'error': 'Incorrect password. Please enter your current password to delete your account.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-        else:
-            confirm_email = str(data.get('confirm_email', '')).strip().lower()
-            if confirm_email != user.email.lower():
-                return Response(
-                    {'error': 'Please enter your exact account email address to confirm deletion.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        otp = str(data.get('otp', '')).strip()
+        if len(otp) != 6 or not otp.isdigit():
+            return Response(
+                {'error': 'Please enter the 6-digit OTP sent to your email.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp_key = f"del_otp:{user.id}"
+        attempts_key = f"del_otp_att:{user.id}"
+        cooldown_key = f"del_otp_cd:{user.id}"
+
+        stored_hash = cache.get(otp_key)
+        if not stored_hash:
+            return Response(
+                {'error': 'OTP expired or not requested. Please request a new OTP.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        attempts = cache.get(attempts_key) or 0
+        if attempts >= self.MAX_OTP_ATTEMPTS:
+            cache.delete(otp_key)
+            return Response(
+                {'error': 'Too many invalid OTP attempts. Please request a new OTP.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        provided_hash = _hash_delete_otp(user.id, otp)
+        if not hmac.compare_digest(stored_hash, provided_hash):
+            cache.set(attempts_key, attempts + 1, timeout=600)
+            remaining = max(0, self.MAX_OTP_ATTEMPTS - (attempts + 1))
+            return Response(
+                {'error': f'Invalid OTP. {remaining} attempt(s) remaining.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         user_id = user.id
         with transaction.atomic():
             user.delete()
 
-        logger.info("User account deleted permanently (id=%s)", user_id)
+        cache.delete_many([otp_key, attempts_key, cooldown_key])
+        logger.info("User account deleted permanently via OTP (id=%s)", user_id)
         return Response(
             {'status': 'deleted', 'message': 'Your account has been permanently deleted.'},
             status=status.HTTP_200_OK,

@@ -13,6 +13,7 @@ from .views import (
     CompleteOAuthOnboardingView,
     NotificationsSummaryView,
     ContactInquiryView,
+    RequestDeleteAccountOTPView,
     DeleteAccountView,
 )
 
@@ -29,6 +30,7 @@ urlpatterns = [
     path('oauth/github/', GitHubOAuthView.as_view(), name='oauth_github'),
     path('oauth/complete/', CompleteOAuthOnboardingView.as_view(), name='oauth_complete'),
     path('me/', UserProfileView.as_view(), name='user_profile'),
+    path('delete-account/send-otp/', RequestDeleteAccountOTPView.as_view(), name='delete_account_send_otp'),
     path('delete-account/', DeleteAccountView.as_view(), name='delete_account'),
     path('check-username/', CheckUsernameView.as_view(), name='check_username'),
     path('profile/<str:username>/', PublicProfileView.as_view(), name='public_profile'),

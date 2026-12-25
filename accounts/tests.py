@@ -340,6 +340,8 @@ class OAuthTests(TestCase):
 
 class DeleteAccountTests(TestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.client = APIClient()
         self.user = User.objects.create_user(
             username="todelete",
@@ -347,61 +349,77 @@ class DeleteAccountTests(TestCase):
             password="StrongPassword123!",
             role="candidate",
         )
-        self.oauth_user = User.objects.create_user(
-            username="oauthdelete",
-            email="oauthdelete@example.com",
-            password=None,
-            role="candidate",
-        )
-        self.oauth_user.set_unusable_password()
-        self.oauth_user.save(update_fields=["password"])
 
     def test_requires_authentication(self):
-        res = self.client.delete("/api/auth/delete-account/", {"confirmation": "DELETE"}, format="json")
-        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        res1 = self.client.post("/api/auth/delete-account/send-otp/")
+        self.assertEqual(res1.status_code, status.HTTP_401_UNAUTHORIZED)
+        res2 = self.client.delete("/api/auth/delete-account/", {"confirmation": "DELETE", "otp": "123456"}, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_401_UNAUTHORIZED)
 
-    def test_rejects_wrong_confirmation(self):
+    def test_send_otp_sends_email_when_smtp_configured(self):
+        from django.test import override_settings
+        from unittest.mock import patch
+
         self.client.force_authenticate(user=self.user)
-        res = self.client.delete(
+        with override_settings(
+            EMAIL_HOST="smtp.gmail.com",
+            EMAIL_HOST_USER="sender@example.com",
+            EMAIL_HOST_PASSWORD="app-password",
+            DEBUG=False,
+        ), patch("django.core.mail.send_mail") as mock_send:
+            res = self.client.post("/api/auth/delete-account/send-otp/")
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertTrue(res.data["email_configured"])
+            self.assertNotIn("debug_otp", res.data)
+            mock_send.assert_called_once()
+
+    def test_send_otp_prod_returns_503_when_smtp_missing(self):
+        from django.test import override_settings
+        from unittest.mock import patch
+
+        self.client.force_authenticate(user=self.user)
+        with override_settings(EMAIL_HOST="", EMAIL_HOST_USER="", DEBUG=False), \
+             patch("django.utils.log.AdminEmailHandler.emit"):
+            res = self.client.post("/api/auth/delete-account/send-otp/")
+            self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    def test_rejects_wrong_otp_and_wrong_confirmation(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.user)
+        with override_settings(EMAIL_HOST="", EMAIL_HOST_USER="", DEBUG=True):
+            otp_res = self.client.post("/api/auth/delete-account/send-otp/")
+        self.assertEqual(otp_res.status_code, status.HTTP_200_OK)
+        real_otp = otp_res.data["debug_otp"]
+
+        bad_conf = self.client.delete(
             "/api/auth/delete-account/",
-            {"confirmation": "NOPE", "password": "StrongPassword123!"},
+            {"confirmation": "NOPE", "otp": real_otp},
             format="json",
         )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(bad_conf.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_otp = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "DELETE", "otp": "000000" if real_otp != "000000" else "111111"},
+            format="json",
+        )
+        self.assertEqual(bad_otp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertTrue(User.objects.filter(id=self.user.id).exists())
 
-    def test_rejects_wrong_password(self):
-        self.client.force_authenticate(user=self.user)
-        res = self.client.delete(
-            "/api/auth/delete-account/",
-            {"confirmation": "DELETE", "password": "WrongPassword!"},
-            format="json",
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertTrue(User.objects.filter(id=self.user.id).exists())
+    def test_deletes_account_with_valid_otp(self):
+        from django.test import override_settings
 
-    def test_deletes_password_user_successfully(self):
         self.client.force_authenticate(user=self.user)
-        res = self.client.delete(
-            "/api/auth/delete-account/",
-            {"confirmation": "DELETE", "password": "StrongPassword123!"},
-            format="json",
-        )
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertFalse(User.objects.filter(id=self.user.id).exists())
+        with override_settings(EMAIL_HOST="", EMAIL_HOST_USER="", DEBUG=True):
+            otp_res = self.client.post("/api/auth/delete-account/send-otp/")
+        self.assertEqual(otp_res.status_code, status.HTTP_200_OK)
+        real_otp = otp_res.data["debug_otp"]
 
-    def test_deletes_oauth_user_with_email_confirmation(self):
-        self.client.force_authenticate(user=self.oauth_user)
-        bad_res = self.client.delete(
-            "/api/auth/delete-account/",
-            {"confirmation": "DELETE", "confirm_email": "wrong@example.com"},
-            format="json",
-        )
-        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
         ok_res = self.client.delete(
             "/api/auth/delete-account/",
-            {"confirmation": "DELETE", "confirm_email": "oauthdelete@example.com"},
+            {"confirmation": "DELETE", "otp": real_otp},
             format="json",
         )
         self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
-        self.assertFalse(User.objects.filter(id=self.oauth_user.id).exists())
+        self.assertFalse(User.objects.filter(id=self.user.id).exists())
