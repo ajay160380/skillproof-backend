@@ -6,10 +6,15 @@ from badges.serializers import PublicBadgeSerializer
 User = get_user_model()
 
 class UserSerializer(serializers.ModelSerializer):
+    has_password = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ('id', 'email', 'username', 'full_name', 'role', 'avatar_url', 'cover_image', 'bio', 'headline', 'location', 'company_name', 'github_url', 'linkedin_url', 'website_url', 'is_verified', 'created_at')
-        read_only_fields = ('id', 'role', 'email', 'is_verified', 'is_staff', 'is_superuser', 'created_at')
+        fields = ('id', 'email', 'username', 'full_name', 'role', 'avatar_url', 'cover_image', 'bio', 'headline', 'location', 'company_name', 'github_url', 'linkedin_url', 'website_url', 'is_verified', 'has_password', 'created_at')
+        read_only_fields = ('id', 'role', 'email', 'is_verified', 'is_staff', 'is_superuser', 'has_password', 'created_at')
+
+    def get_has_password(self, obj):
+        return obj.has_usable_password()
 
 class PublicUserSerializer(serializers.ModelSerializer):
     public_badges = serializers.SerializerMethodField()

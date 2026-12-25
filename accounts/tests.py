@@ -336,3 +336,72 @@ class OAuthTests(TestCase):
         existing.refresh_from_db()
         self.assertEqual(existing.role, "recruiter")
         self.assertEqual(existing.github_url, "https://github.com/recgh")
+
+
+class DeleteAccountTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username="todelete",
+            email="delete@example.com",
+            password="StrongPassword123!",
+            role="candidate",
+        )
+        self.oauth_user = User.objects.create_user(
+            username="oauthdelete",
+            email="oauthdelete@example.com",
+            password=None,
+            role="candidate",
+        )
+        self.oauth_user.set_unusable_password()
+        self.oauth_user.save(update_fields=["password"])
+
+    def test_requires_authentication(self):
+        res = self.client.delete("/api/auth/delete-account/", {"confirmation": "DELETE"}, format="json")
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_rejects_wrong_confirmation(self):
+        self.client.force_authenticate(user=self.user)
+        res = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "NOPE", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(User.objects.filter(id=self.user.id).exists())
+
+    def test_rejects_wrong_password(self):
+        self.client.force_authenticate(user=self.user)
+        res = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "DELETE", "password": "WrongPassword!"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(User.objects.filter(id=self.user.id).exists())
+
+    def test_deletes_password_user_successfully(self):
+        self.client.force_authenticate(user=self.user)
+        res = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "DELETE", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertFalse(User.objects.filter(id=self.user.id).exists())
+
+    def test_deletes_oauth_user_with_email_confirmation(self):
+        self.client.force_authenticate(user=self.oauth_user)
+        bad_res = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "DELETE", "confirm_email": "wrong@example.com"},
+            format="json",
+        )
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+        ok_res = self.client.delete(
+            "/api/auth/delete-account/",
+            {"confirmation": "DELETE", "confirm_email": "oauthdelete@example.com"},
+            format="json",
+        )
+        self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(User.objects.filter(id=self.oauth_user.id).exists())

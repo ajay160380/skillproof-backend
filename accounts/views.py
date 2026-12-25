@@ -371,3 +371,54 @@ class ContactInquiryView(APIView):
             'email_sent': email_sent,
             'message': 'Thank you! Your message has been received. We will reply shortly.',
         }, status=status.HTTP_201_CREATED)
+
+
+class DeleteAccountView(APIView):
+    """Permanently delete the authenticated user's account and associated data."""
+    permission_classes = [IsAuthenticated]
+
+    def _perform_delete(self, request):
+        import logging
+        from django.db import transaction
+
+        logger = logging.getLogger(__name__)
+        user = request.user
+        data = request.data or {}
+
+        confirmation = str(data.get('confirmation', '')).strip().upper()
+        if confirmation != 'DELETE':
+            return Response(
+                {'error': 'Please type DELETE to confirm permanent account deletion.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.has_usable_password():
+            password = data.get('password') or ''
+            if not password or not user.check_password(password):
+                return Response(
+                    {'error': 'Incorrect password. Please enter your current password to delete your account.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            confirm_email = str(data.get('confirm_email', '')).strip().lower()
+            if confirm_email != user.email.lower():
+                return Response(
+                    {'error': 'Please enter your exact account email address to confirm deletion.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        user_id = user.id
+        with transaction.atomic():
+            user.delete()
+
+        logger.info("User account deleted permanently (id=%s)", user_id)
+        return Response(
+            {'status': 'deleted', 'message': 'Your account has been permanently deleted.'},
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request):
+        return self._perform_delete(request)
+
+    def post(self, request):
+        return self._perform_delete(request)
